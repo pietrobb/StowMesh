@@ -1,0 +1,8 @@
+psycopg2-binary==2.9.13
+pymssql==2.4.6
+fastapi==0.165.1
+uvicorn==0.55.0
+pytest==9.2.0
+httpx==0.29.0
+segno==1.6.6
+tzdata==2026.6

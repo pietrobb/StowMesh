@@ -1,0 +1,239 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stowmesh_scanner/api.dart';
+import 'package:stowmesh_scanner/app_scope.dart';
+import 'package:stowmesh_scanner/connect_link.dart';
+import 'package:stowmesh_scanner/main.dart';
+import 'package:stowmesh_scanner/scan.dart';
+import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/strings.dart';
+import 'package:stowmesh_scanner/widgets/work_steps.dart';
+
+import 'fake_server.dart';
+
+void main() {
+  group('ConnectLink', () {
+    test('round trip', () {
+      const l = ConnectLink('http://10.0.0.5:8080', 'abc');
+      final p = ConnectLink.parse(l.format())!;
+      expect(p.server, 'http://10.0.0.5:8080');
+      expect(p.token, 'abc');
+    });
+    test('other barcodes are not links', () {
+      expect(ConnectLink.parse('8590123456789'), isNull);
+      expect(ConnectLink.parse('stowmesh://connect?server=x'), isNull);
+      expect(ConnectLink.parse('https://example.com/connect?server=x&token=y'), isNull);
+    });
+  });
+
+  test('base url is normalized', () {
+    expect(ApiClient.normalizeBaseUrl(' 10.0.0.5:8080/ '), 'http://10.0.0.5:8080');
+    expect(ApiClient.normalizeBaseUrl('https://wms.example.com'), 'https://wms.example.com');
+    expect(ApiClient.normalizeBaseUrl('https://example.com/stowmesh/'), 'https://example.com/stowmesh');
+  });
+
+  test('every text exists in every language', () {
+    final en = T.keysOf('en')..remove('app');
+    expect(T.keysOf('sk').difference(en), isEmpty);
+    expect(en.difference(T.keysOf('sk')), isEmpty);
+  });
+
+  test('server errors: Slovak keeps the exact server message, other languages get the code translated', () {
+    final e = ApiException(409, 'insufficient_stock', 'Na lokácii je voľných 3, nie 5');
+    expect(errorText(T('sk'), e), 'Na lokácii je voľných 3, nie 5');
+    expect(errorText(T('en'), e), 'Not enough free stock there');
+    expect(errorText(T('de'), e), 'Not enough free stock there');            // unknown language = English
+    expect(errorText(T('sk'), ApiException(500, 'internal', 'Interná chyba servera')), 'Chyba servera — povedz vedúcemu');
+    expect(errorText(T('en'), ApiException(409, 'brand_new', 'Nový kód')), 'Nový kód');   // unknown code: server text
+    expect(errorText(T('en'), ApiException(409, 'brand_new', '')), 'brand_new');
+    expect(errorText(T('sk'), ApiException(409, 'bad_qty', '')), 'Nesprávny počet');
+    expect(errorText(T('en'), ApiException(0, 'network', 'x')), 'Server not reachable. Check Wi-Fi and the server address.');
+  });
+
+  test('formatQty', () {
+    expect(formatQty('2.000'), '2');
+    expect(formatQty('1.500'), '1.5');
+    expect(formatQty('10'), '10');
+  });
+
+  group('Session', () {
+    test('connect, login, restart keeps the session, logout', () async {
+      final server = FakeServer();
+      final store = MemoryStore();
+      final s = newSession(server, store);
+      await s.start();
+      expect(s.stage, Stage.disconnected);
+      await s.connect('127.0.0.1:8080', deviceToken);
+      expect(s.stage, Stage.loggedOut);
+      expect(store.values['server'], 'http://127.0.0.1:8080');
+      await expectLater(s.login('jano', '0000'), throwsA(isA<ApiException>().having((e) => e.code, 'code', 'bad_login')));
+      await s.login('jano', '1234');
+      expect(s.stage, Stage.loggedIn);
+      expect(s.user!.displayName, 'Ján');
+      expect(s.can('pick'), isTrue);
+      expect(s.can('count_scan'), isFalse);
+
+      final again = newSession(server, store);
+      await again.start();
+      expect(again.stage, Stage.loggedIn);
+
+      await again.logout();
+      expect(again.stage, Stage.loggedOut);
+      expect(server.loggedOut, isTrue);
+      expect(store.values.containsKey('session_token'), isFalse);
+    });
+
+    test('wrong device token does not connect', () async {
+      final s = newSession(FakeServer());
+      await expectLater(s.connect('127.0.0.1:8080', 'nope'), throwsA(isA<ApiException>()));
+      expect(s.api, isNull);
+    });
+
+    test('expired session at start goes to login', () async {
+      final server = FakeServer();
+      final store = MemoryStore()
+        ..values.addAll({'server': 'http://x', 'device_token': deviceToken, 'session_token': 'old'});
+      final s = newSession(server, store);
+      await s.start();
+      expect(s.stage, Stage.loggedOut);
+      expect(store.values.containsKey('session_token'), isFalse);
+    });
+  });
+
+  testWidgets('scanner test works without a server and keeps nothing', (tester) async {
+    final server = FakeServer();
+    final session = newSession(server);
+    final scanner = ScanHub();
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: scanner));
+    await session.start();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('connect.scantest')));
+    await tester.pumpAndSettle();
+    expect(find.text('Scanner test'), findsOneWidget);
+    scanner.add(const Scan('8580000000001', ScanSource.device, 'LABEL-TYPE-EAN13'));
+    scanner.add(const Scan('A-01-02', ScanSource.keyboard));
+    scanner.add(Scan(const ConnectLink('http://10.0.0.5:8080', deviceToken).format(), ScanSource.device));
+    await tester.pumpAndSettle();
+    final list = find.byKey(const Key('scantest.list'));
+    expect(find.descendant(of: list, matching: find.byType(ListTile)), findsNWidgets(3));
+    expect(find.textContaining('EAN13  ·  the built-in scanner'), findsOneWidget);
+    expect(find.textContaining('a scanner acting as a keyboard'), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('scantest.count'))).data, '3');
+    expect(session.stage, Stage.disconnected);   // even a connection code only shows up in the list
+    expect(server.calls, isEmpty);
+
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+      return null;
+    });
+    await tester.tap(find.byKey(const Key('scantest.copy')));
+    await tester.pumpAndSettle();
+    final lines = copied!.split('\n');
+    expect(lines.first, 'Scanner test');
+    expect(lines[1], endsWith('8580000000001  (13)  EAN13  the built-in scanner')); // oldest first
+    expect(lines[2], contains('A-01-02  (7)'));
+    expect(lines[3], contains('stowmesh://… (connection code, hidden)'));
+    expect(copied, isNot(contains(deviceToken)));
+    expect(find.text('Copied. Paste it into a message.'), findsOneWidget);
+    expect(server.calls, isEmpty);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
+
+    await tester.tap(find.byKey(const Key('scantest.clear')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('scantest.list')), findsNothing);
+    scanner.dispose();
+  });
+
+  testWidgets('scanner test shows what DataWedge answered about the app profile', (tester) async {
+    final session = newSession(FakeServer());
+    final scanner = ScanHub();
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: scanner));
+    await session.start();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('connect.scantest')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('scantest.datawedge')), findsNothing); // no DataWedge (not a Zebra)
+
+    scanner.dataWedge.value = DataWedgeStatus.fromMap(const {
+      'version': '11.4.40',
+      'profile': 'FAILURE',
+      'codes': ['APP_ALREADY_ASSOCIATED'],
+    });
+    await tester.pump();
+    expect(find.text('DataWedge 11.4.40  ·  Stowmesh profile refused: APP_ALREADY_ASSOCIATED'), findsOneWidget);
+
+    scanner.dataWedge.value = const DataWedgeStatus(version: '11.4.40', profile: 'SUCCESS');
+    await tester.pump();
+    expect(find.text('DataWedge 11.4.40  ·  Stowmesh profile active'), findsOneWidget);
+    scanner.dispose();
+  });
+
+  testWidgets('connect by scanning the code, log in, see the pick list', (tester) async {
+    final server = FakeServer();
+    final session = newSession(server);
+    final scanner = ScanHub();
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: scanner));
+    await session.start();
+    await tester.pumpAndSettle();
+
+    scanner.add(const Scan('8580000000001', ScanSource.device, 'LABEL-TYPE-EAN13'));     // not a connection code
+    await tester.pumpAndSettle();
+    expect(find.text('This is not a Stowmesh connection code'), findsOneWidget);   // device language (test: en)
+    expect(find.text('Read by the built-in scanner:'), findsOneWidget);           // scanner check without a server
+    expect(find.text('8580000000001  ·  EAN13'), findsOneWidget);
+    scanner.add(const Scan('A-01-02', ScanSource.keyboard));
+    await tester.pumpAndSettle();
+    expect(find.text('Read by a scanner acting as a keyboard:'), findsOneWidget);
+    expect(find.text('A-01-02'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('connect.server')), '10.0.0.5:8080');    // manual, wrong token
+    await tester.enterText(find.byKey(const Key('connect.token')), 'nope');
+    await tester.tap(find.byKey(const Key('connect.button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('connect.read')), findsNothing);   // only this attempt's error, not the old card
+    expect(session.stage, Stage.disconnected);
+    scanner.add(Scan(const ConnectLink('http://10.0.0.5:8080', deviceToken).format(), ScanSource.device));
+    await tester.pumpAndSettle();
+    expect(session.stage, Stage.loggedOut);
+
+    await tester.enterText(find.byKey(const Key('login.login')), 'jano');
+    await tester.enterText(find.byKey(const Key('login.pin')), '1234');
+    await tester.tap(find.byKey(const Key('login.button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Ján'), findsOneWidget);
+    expect(find.byKey(const Key('menu.pick')), findsOneWidget);
+    expect(find.byKey(const Key('menu.count')), findsNothing); // no counter role
+
+    await tester.tap(find.byKey(const Key('menu.pick')));
+    await tester.pumpAndSettle();
+    expect(find.text('A-01-02'), findsOneWidget);
+    expect(find.text('2 ks'), findsOneWidget);
+
+    server.session = null; // session revoked on the server -> back to login on refresh
+    await tester.drag(find.text('A-01-02'), const Offset(0, 900));   // pull to refresh (a quarter of the screen)
+    await tester.pumpAndSettle();
+    expect(session.stage, Stage.loggedOut);
+    expect(find.byKey(const Key('login.button')), findsOneWidget);
+  });
+
+  testWidgets('home: work waiting on the tiles; a newly allowed command shows up without logging out', (tester) async {
+    final server = FakeServer();
+    final session = newSession(server);
+    await session.start();
+    await session.connect('http://10.0.0.5:8080', deviceToken);
+    await session.login('jano', '1234');
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: ScanHub()));
+    await tester.pumpAndSettle();
+    expect(find.text('1 úloha'), findsOneWidget);                   // one pick task waits
+    expect(find.byKey(const Key('menu.returns')), findsNothing);
+
+    server.userCommands = [...server.userCommands, 'receive_return'];   // new version / new role on the server
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('menu.returns')), findsOneWidget);
+    expect(session.stage, Stage.loggedIn);
+  });
+}

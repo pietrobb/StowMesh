@@ -1,0 +1,43 @@
+# Celá sada testov na Linuxe: Python v Debiane + PostgreSQL 17 + SQL Server 2022 (vlastné kontajnery, bez Windows).
+#   docker compose -f tools/linux/docker-compose.yml up --attach tests --abort-on-container-exit --exit-code-from tests
+#   docker compose -f tools/linux/docker-compose.yml down -v
+name: stowmesh-linux-tests
+
+services:
+  pg:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: stowmesh
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      retries: 30
+
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: Stowmesh_Test_2026
+      MSSQL_PID: Developer
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Stowmesh_Test_2026 -Q 'SELECT 1' || exit 1"]
+      interval: 3s
+      retries: 40
+
+  tests:
+    image: python:3.12-slim
+    depends_on:
+      pg: {condition: service_healthy}
+      mssql: {condition: service_healthy}
+    working_dir: /src
+    volumes:
+      - ../..:/src:ro
+    environment:
+      STOWMESH_PG_HOST: pg
+      STOWMESH_PG_PORT: "5432"
+      STOWMESH_MSSQL_HOST: mssql
+      STOWMESH_MSSQL_PORT: "1433"
+      PYTHONDONTWRITEBYTECODE: "1"
+    command: >
+      sh -c "uname -a && pip install -q --root-user-action=ignore -r requirements.txt &&
+             python -m pytest tests -q -p no:cacheprovider"

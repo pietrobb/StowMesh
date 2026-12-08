@@ -1,0 +1,84 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+/// Error from the server ({"error": code, "message": text}) or from the network (status 0).
+class ApiException implements Exception {
+  ApiException(this.status, this.code, this.message, [this.data]);
+
+  final int status;
+  final String code;
+  final String message;
+  final Object? data;
+
+  bool get isNetwork => status == 0;
+
+  @override
+  String toString() => 'ApiException($status $code: $message)';
+}
+
+/// Thin client of the Stowmesh HTTP API (/v1). Every call carries one bearer token:
+/// the device token (only for login) or the session token.
+class ApiClient {
+  ApiClient(String baseUrl, {http.Client? client, this.timeout = const Duration(seconds: 15)})
+      : baseUrl = normalizeBaseUrl(baseUrl),
+        _http = client ?? http.Client();
+
+  final String baseUrl;
+  final Duration timeout;
+  final http.Client _http;
+
+  static String normalizeBaseUrl(String url) {
+    var u = url.trim();
+    if (!u.contains('://')) u = 'http://$u';
+    while (u.endsWith('/')) {
+      u = u.substring(0, u.length - 1);
+    }
+    return u;
+  }
+
+  Uri uri(String path, [Map<String, Object?>? query]) {
+    final q = <String, Object>{ // a list = the parameter repeated (?status=a&status=b)
+      for (final e in (query ?? const {}).entries)
+        if (e.value is List) e.key: [for (final v in e.value as List) '$v'] else if (e.value != null) e.key: '${e.value}',
+    };
+    return Uri.parse('$baseUrl$path').replace(queryParameters: q.isEmpty ? null : q);
+  }
+
+  Future<Map<String, dynamic>> get(String path, {required String token, Map<String, Object?>? query}) =>
+      _send(() => _http.get(uri(path, query), headers: _headers(token)));
+
+  Future<Map<String, dynamic>> post(String path, {required String token, Map<String, Object?>? body}) =>
+      _send(() => _http.post(uri(path), headers: _headers(token), body: jsonEncode(body ?? const {})));
+
+  Map<String, String> _headers(String token) => {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      };
+
+  Future<Map<String, dynamic>> _send(Future<http.Response> Function() call) async {
+    final http.Response r;
+    try {
+      r = await call().timeout(timeout);
+    } catch (e) {
+      throw ApiException(0, 'network', '$e');
+    }
+    Object? body;
+    try {
+      body = r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
+    } on FormatException {
+      body = null;
+    }
+    if (r.statusCode >= 200 && r.statusCode < 300 && body is Map<String, dynamic>) {
+      return body;
+    }
+    if (body is Map<String, dynamic> && body['error'] is String) {
+      throw ApiException(r.statusCode, body['error'] as String, '${body['message'] ?? ''}',
+          body['data'] ?? body['fields']);
+    }
+    throw ApiException(r.statusCode, 'http_${r.statusCode}', 'HTTP ${r.statusCode}');
+  }
+
+  void close() => _http.close();
+}

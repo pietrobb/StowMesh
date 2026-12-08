@@ -1,0 +1,176 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'api.dart';
+
+/// Key-value storage for the server address and tokens (secure storage on the device, memory in tests).
+abstract class Store {
+  Future<String?> read(String key);
+  Future<void> write(String key, String? value);
+}
+
+class SecureStore implements Store {
+  static const _s = FlutterSecureStorage(aOptions: AndroidOptions(encryptedSharedPreferences: true));
+
+  @override
+  Future<String?> read(String key) => _s.read(key: key);
+
+  @override
+  Future<void> write(String key, String? value) =>
+      value == null ? _s.delete(key: key) : _s.write(key: key, value: value);
+}
+
+class MemoryStore implements Store {
+  final Map<String, String> values = {};
+
+  @override
+  Future<String?> read(String key) async => values[key];
+
+  @override
+  Future<void> write(String key, String? value) async =>
+      value == null ? values.remove(key) : values[key] = value;
+}
+
+class User {
+  const User(this.id, this.login, this.displayName, this.lang);
+
+  final int id;
+  final String login;
+  final String displayName;
+  final String? lang;
+
+  static User fromJson(Map<String, dynamic> j) =>
+      User(j['id'] as int? ?? 0, j['login'] as String, (j['display_name'] as String?) ?? j['login'] as String,
+          j['lang'] as String?);
+}
+
+enum Stage { starting, disconnected, loggedOut, loggedIn }
+
+/// Who is working on this device: the server, the device token and the logged-in person.
+class Session extends ChangeNotifier {
+  Session(this.store, {ApiClient Function(String server)? clientFactory})
+      : _clientFactory = clientFactory ?? ((s) => ApiClient(s));
+
+  final Store store;
+  final ApiClient Function(String server) _clientFactory;
+
+  Stage stage = Stage.starting;
+  ApiClient? api;
+  String? _deviceToken;
+  String? _sessionToken;
+  User? user;
+  Set<String> roles = {};
+  Set<String> commands = {};
+
+  /// Token of the logged-in person; every work call uses it.
+  String get token => _sessionToken!;
+
+  Future<void> start() async {
+    final server = await store.read('server');
+    _deviceToken = await store.read('device_token');
+    _sessionToken = await store.read('session_token');
+    if (server == null || _deviceToken == null) {
+      _set(Stage.disconnected);
+      return;
+    }
+    api = _clientFactory(server);
+    if (_sessionToken == null) {
+      _set(Stage.loggedOut);
+      return;
+    }
+    try {
+      await _loadMe();
+      _set(Stage.loggedIn);
+    } on ApiException catch (e) {
+      if (e.status == 401) await _dropSession();
+      _set(Stage.loggedOut); // also without network: who is logged in is unknown, log in again
+    }
+  }
+
+  /// Connects the device: checks that the server answers and the device token is valid.
+  Future<void> connect(String server, String deviceToken) async {
+    final client = _clientFactory(server);
+    final me = await client.get('/v1/auth/me', token: deviceToken.trim());
+    if (me['user_id'] != null) {
+      throw ApiException(403, 'device_token_required', 'This is not a device token');
+    }
+    api = client;
+    _deviceToken = deviceToken.trim();
+    await store.write('server', client.baseUrl);
+    await store.write('device_token', _deviceToken);
+    await _dropSession();
+    _set(Stage.loggedOut);
+  }
+
+  Future<void> disconnect() async {
+    await _dropSession();
+    await store.write('server', null);
+    await store.write('device_token', null);
+    _deviceToken = null;
+    api = null;
+    _set(Stage.disconnected);
+  }
+
+  Future<void> login(String login, String pin) async {
+    final r = await api!.post('/v1/auth/login', token: _deviceToken!, body: {'login': login.trim(), 'pin': pin});
+    _sessionToken = r['token'] as String;
+    await store.write('session_token', _sessionToken);
+    await _loadMe();
+    _set(Stage.loggedIn);
+  }
+
+  Future<void> logout() async {
+    final t = _sessionToken;
+    await _dropSession();
+    _set(Stage.loggedOut);
+    if (t != null) {
+      try {
+        await api!.post('/v1/auth/logout', token: t);
+      } on ApiException {
+        // the session expires on the server anyway
+      }
+    }
+  }
+
+  /// Call from screens when the server says the session is no longer valid (401).
+  Future<void> sessionExpired() async {
+    await _dropSession();
+    _set(Stage.loggedOut);
+  }
+
+  bool can(String command) => commands.contains(command);
+
+  /// Loads again who is logged in and which commands they may call — the menu follows a new app or server
+  /// version without logging out. Without network nothing changes; an expired session goes to the login.
+  Future<void> refresh() async {
+    if (stage != Stage.loggedIn || _sessionToken == null) return;
+    final before = commands;
+    try {
+      await _loadMe();
+    } on ApiException catch (e) {
+      if (e.status == 401) await sessionExpired();
+      return;
+    }
+    if (before.length != commands.length || !before.containsAll(commands)) notifyListeners();
+  }
+
+  Future<void> _loadMe() async {
+    final me = await api!.get('/v1/auth/me', token: _sessionToken!);
+    user = User.fromJson({...(me['user'] as Map<String, dynamic>), 'id': me['user_id']});
+    roles = {for (final r in me['roles'] as List) r as String};
+    commands = {for (final c in me['commands'] as List) c as String};
+  }
+
+  Future<void> _dropSession() async {
+    _sessionToken = null;
+    user = null;
+    roles = {};
+    commands = {};
+    await store.write('session_token', null);
+  }
+
+  void _set(Stage s) {
+    stage = s;
+    notifyListeners();
+  }
+}

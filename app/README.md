@@ -1,0 +1,101 @@
+# Stowmesh scanner app
+
+Android app for warehouse workers (Flutter). It talks to the Stowmesh server only through the HTTP API (`/v1`).
+
+Works on rugged scanners and on ordinary phones. Every scan goes through one input, whatever its source:
+
+- **Built-in scanner (Zebra DataWedge):** on start the app creates the DataWedge profile `Stowmesh` for itself —
+  intent output (action `org.stowmesh.scanner.SCAN`, broadcast) on, keystroke output off. Nothing to set up by hand.
+- **Scanner acting as a keyboard** (bluetooth ring/gun scanner, other rugged devices in keyboard mode): the code ends
+  with Enter; it is taken even when no field has focus, and also while the quantity field has focus (a fast run of
+  keys ending with Enter is a scan, keys typed by hand go into the field).
+- **Camera:** the camera button on every scan screen (ML Kit barcode reader through `mobile_scanner`, works offline).
+- **By hand:** the keyboard button; a typed item code is reported to the server as manual entry.
+
+## Picking
+
+Pick list → tap an order → scan the parcel label (SSCC, 18 digits) → for each place in the walk order scan the place
+(or its tag, which also identifies the item), the item, check the quantity and confirm. "Not found" and "Later" are
+on every place. Each step carries its own step id: if the answer is lost (Wi-Fi), "Retry" sends the same step again
+and the server writes it only once. A step waiting for a replan (HTTP 202) is replanned and sent again automatically.
+
+## Put away and move
+
+Scan an item on the receiving ramp, or a place to move from → the item or its tag → the target (a place, a tag of
+the same item, or a new tag right after its place; the screen suggests where the item already lies) → quantity →
+confirm. A whole tag moves in one step.
+
+## Counting
+
+Blind count: open counts in walk order → scan the place → item or tag → quantity (never prefilled). A second entry
+of the same item offers "Add" or "Correct to"; an item moved meanwhile is counted again as a whole. Before finishing a
+place the app lists items the system has there but not entered yet; without them the place stays not fully counted.
+
+## Receiving
+
+Open receipts → the receiving place (remembered) → scan an item of the receipt → quantity (never prefilled), tag,
+FIFO date → confirm. Received over the expected quantity is shown as extra; the last scan can be taken back (wrong
+scan only). Closing shows the differences and asks for confirmation.
+
+## Shelf check
+
+Read only. Take the camera over one shelf: every code in the frames is collected (the scanner adds codes too) and
+compared with the stock of the place — matches, missing, extra, unknown. A tag counts for the item on it.
+
+## Installing on Zebra scanners
+
+1. Build a signed release APK (below) or take it from the release page.
+2. Copy it to the device and open it (allow "install unknown apps" for the file manager), or install it with
+   `adb install -r app-release.apk`, or push it through the device management (StageNow, an MDM).
+3. Start the app once: it creates the DataWedge profile `Stowmesh` bound to the app. Check in the DataWedge app if
+   scans do not arrive: profile `Stowmesh` enabled, *Intent output* on (action `org.stowmesh.scanner.SCAN`,
+   delivery *Broadcast intent*), *Keystroke output* off.
+4. Connect the device to the server (QR code, see below) and log in.
+
+Updates: install the new APK over the old one; it must be signed with the same key, otherwise Android refuses it.
+
+## Connecting a device
+
+On the server, register the device and print its connection code:
+
+```
+python -m stowmesh.api device RF-07 --server http://10.0.0.5:8080
+```
+
+The second line (`stowmesh://connect?server=…&token=…`) is the connection code. Show it as a QR code and scan it
+on the first start of the app — or type the server address and the device token by hand. Workers then log in with
+their name and PIN (`python -m stowmesh.api pin LOGIN`).
+
+## Build
+
+```
+flutter pub get
+flutter test
+flutter build apk --release
+```
+
+The APK can be installed directly (no app store needed), e.g. through the device management of the scanners.
+
+### Release signing key
+
+The key is never in git. Create it once and keep it with a backup — updates need the same key:
+
+```
+keytool -genkeypair -v -keystore stowmesh-release.jks -keyalg RSA -keysize 4096 -validity 10000 -alias stowmesh
+```
+
+Next to it put `key.properties`:
+
+```
+storeFile=stowmesh-release.jks
+storePassword=…
+keyAlias=stowmesh
+keyPassword=…
+```
+
+The build looks for `key.properties` in `$STOWMESH_KEY_PROPERTIES`, `android/key.properties` and
+`~/.stowmesh/key.properties` (first found; `storeFile` is relative to it). Without it the release APK is signed with
+the debug key and the build prints a warning — good for tests only.
+
+Server error messages are shown in the app's language by their error code (`error` in the answer); an unknown code
+shows the server's own message.

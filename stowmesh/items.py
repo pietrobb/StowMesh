@@ -1,0 +1,84 @@
+"""Kmeňové dáta artikla z ERP (inbox doc_kind 'item'): založenie alebo zmena artikla a jeho kódu v ERP."""
+from .core import MEASURE_MAX, NOW, S, DomainError, in_list, insert, lock, normalize_code, quantity
+
+from .orders import remap_error_lines
+
+COMMANDS = ("upsert_item", "add_item_barcodes")
+
+
+def _measure(v, what):
+    return None if v is None else quantity(v, zero=True, maximum=MEASURE_MAX, what=what)
+
+
+def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_kg=None, volume_l=None,
+                tag_tracked=False, is_active=True, barcodes=None, fragile=None):
+    """Artikel podľa kódu v ERP (erp_item_ref); bez väzby sa hľadá podľa SKU vlastníka ERP, inak sa založí.
+    Vlastník = vlastník systému ERP. barcodes = celý zoznam čiarových kódov (None = nemeniť).
+    fragile = krehký tovar (poradie trasy „krehké nakoniec“, design/08 kap. 6.3; None = nemeniť)."""
+    code, sku = normalize_code(erp_code), str(sku).strip()
+    if not code or not sku or not str(name).strip():
+        raise DomainError("item_required", "Artikel potrebuje kód v ERP, SKU a názov")
+    owner = c.scalar(f"SELECT owner_id FROM {S}.erp_system WHERE id = %(e)s", {"e": erp_system_id})
+    if owner is None:
+        raise DomainError("not_found", f"Systém ERP {erp_system_id} neexistuje")
+    vals = dict(sku=sku, name=str(name).strip(), uom=uom, tag_tracked=bool(tag_tracked), is_active=bool(is_active),
+                weight_kg=_measure(weight_kg, "weight_kg"), volume_l=_measure(volume_l, "volume_l"))
+    if fragile is not None:
+        vals["fragile"] = bool(fragile)
+    ref = c.column(f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s",
+                   {"e": erp_system_id, "c": code})
+    if len(ref) > 1:
+        raise DomainError("bad_state", f"Kód {code} patrí {len(ref)} artiklom — oprava v kmeňových dátach")
+    item_id = ref[0] if ref else c.scalar(f"SELECT id FROM {S}.item WHERE owner_id = %(o)s AND sku = %(s)s",
+                                          {"o": owner, "s": sku})
+    created = item_id is None
+    if created:
+        item_id = insert(c, "item", dict(owner_id=owner, **vals))
+    else:
+        lock(c, "item", item_id, "Artikel")
+        clash = c.scalar(f"SELECT id FROM {S}.item WHERE owner_id = %(o)s AND sku = %(s)s AND id <> %(i)s",
+                         {"o": owner, "s": sku, "i": item_id})
+        if clash is not None:
+            raise DomainError("duplicate_doc", f"SKU {sku} už má iný artikel ({clash})")
+        p = {**vals, "i": item_id}
+        c.execute(f"UPDATE {S}.item SET {', '.join(f'{k} = %({k})s' for k in vals)}, "
+                  f"updated_at = {NOW[c.dialect]} WHERE id = %(i)s", p)
+    remapped = []
+    if not ref:
+        insert(c, "erp_item_ref", dict(erp_system_id=erp_system_id, owner_id=owner, erp_code=code, item_id=item_id),
+               returning=False)
+        remapped = remap_error_lines(c, ctx, erp_system_id, code)
+    if barcodes is not None:
+        set_barcodes(c, item_id, barcodes)
+    return {"item_id": item_id, "created": created, **({"remapped": remapped} if remapped else {})}
+
+
+def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
+    """Doplní čiarové kódy existujúcemu artiklu podľa kódu v ERP; ostatné kódy ostanú (ERP, ktorý posiela kódy
+    samostatne bez celého artikla)."""
+    code = normalize_code(erp_code)
+    item_id = c.scalar(f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s",
+                       {"e": erp_system_id, "c": code})
+    if item_id is None:
+        raise DomainError("not_found", f"Artikel s kódom {code} v sklade nie je — najprv kmeňové dáta artikla")
+    wanted = sorted({str(b).strip() for b in barcodes or () if str(b).strip()})
+    if not wanted or any(not 4 <= len(b) <= 64 for b in wanted):
+        raise DomainError("bad_payload", "Čiarový kód musí mať 4 až 64 znakov")
+    lock(c, "item", item_id, "Artikel")
+    have = set(c.column(f"SELECT barcode FROM {S}.item_barcode WHERE item_id = %(i)s", {"i": item_id}))
+    added = [b for b in wanted if b not in have]
+    for b in added:
+        insert(c, "item_barcode", dict(item_id=item_id, barcode=b), returning=False)
+    return {"item_id": item_id, "added": added}
+
+
+def set_barcodes(c, item_id, barcodes):
+    """Celý zoznam čiarových kódov artikla (chýbajúce sa zmažú, nové pridajú)."""
+    wanted = sorted({str(b).strip() for b in barcodes if str(b).strip()})
+    p = {"i": item_id}
+    c.execute(f"DELETE FROM {S}.item_barcode WHERE item_id = %(i)s"
+              + (f" AND barcode NOT IN ({in_list('b', wanted, p)})" if wanted else ""), p)
+    have = set(c.column(f"SELECT barcode FROM {S}.item_barcode WHERE item_id = %(i)s", {"i": item_id}))
+    for b in wanted:
+        if b not in have:
+            insert(c, "item_barcode", dict(item_id=item_id, barcode=b), returning=False)

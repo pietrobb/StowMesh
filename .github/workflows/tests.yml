@@ -1,0 +1,55 @@
+# Celá sada testov na PostgreSQL 17 aj SQL Serveri 2022 (Linux) + umelý sklad zo seedu cez doménu.
+# Seed umelého skladu = číslo behu; neúspešný beh sa zopakuje lokálne:
+#   python tools/synth.py domain --size tiny --seed <číslo behu>
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      pg:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: stowmesh
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Stowmesh_Test_2026
+          MSSQL_PID: Developer
+        ports: ["51433:1433"]
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Stowmesh_Test_2026 -Q 'SELECT 1' || exit 1"
+          --health-interval 3s --health-retries 40
+    env:
+      STOWMESH_PG_HOST: 127.0.0.1
+      STOWMESH_PG_PORT: "55432"
+      STOWMESH_MSSQL_HOST: 127.0.0.1
+      STOWMESH_MSSQL_PORT: "51433"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Umelý sklad tiny (hromadne, seed 1)
+        run: python tools/synth.py bulk --size tiny --seed 1
+      - name: Umelý sklad tiny cez doménu (seed = číslo behu)
+        run: python tools/synth.py domain --size tiny --seed ${{ github.run_number }}
+      - name: Celá sada testov
+        run: python -m pytest tests -q -p no:cacheprovider

@@ -1,0 +1,96 @@
+import 'package:flutter/material.dart';
+
+import 'app_scope.dart';
+import 'scan.dart';
+import 'screens/connect.dart';
+import 'screens/home.dart';
+import 'screens/login.dart';
+import 'session.dart';
+import 'strings.dart';
+import 'theme/stow_theme.dart';
+
+void main() {
+  final session = Session(SecureStore());
+  final scanner = ScanHub();
+  runApp(StowmeshApp(session: session, scanner: scanner));
+  scanner.start();
+  session.start();
+}
+
+class StowmeshApp extends StatefulWidget {
+  const StowmeshApp({super.key, required this.session, required this.scanner});
+
+  final Session session;
+  final ScanHub scanner;
+
+  @override
+  State<StowmeshApp> createState() => _StowmeshAppState();
+}
+
+class _StowmeshAppState extends State<StowmeshApp> with WidgetsBindingObserver {
+  final _nav = GlobalKey<NavigatorState>();
+  late Stage _stage = widget.session.stage;
+
+  Session get session => widget.session;
+
+  @override
+  void initState() {
+    super.initState();
+    session.addListener(_stageChanged);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    session.removeListener(_stageChanged);
+    super.dispose();
+  }
+
+  /// Back in the app: what the person may do could have changed on the server (new version, new role).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) session.refresh();
+  }
+
+  /// Logout, expired session or disconnect: close all open screens.
+  void _stageChanged() {
+    if (session.stage != _stage) {
+      _stage = session.stage;
+      _nav.currentState?.popUntil((r) => r.isFirst);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: session,
+      builder: (context, _) {
+        final lang = session.user?.lang ?? WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+        final t = T(lang);
+        return App(
+          session: session,
+          t: t,
+          scanner: widget.scanner,
+          child: MaterialApp(
+            navigatorKey: _nav,
+            title: t('app'),
+            debugShowCheckedModeBanner: false,
+            theme: StowTheme.light(),
+            darkTheme: StowTheme.dark(),
+            themeMode: ThemeMode.light, // the light theme has the highest contrast under warehouse lamps
+            builder: (context, child) => MediaQuery.sizeOf(context).width < 380   // Zebra reader: smaller big type
+                ? Theme(data: StowTheme.compact(Theme.of(context)), child: child!)
+                : child!,
+            home: switch (session.stage) {
+              Stage.starting => const Scaffold(body: Center(child: CircularProgressIndicator())),
+              Stage.disconnected => const ConnectScreen(),
+              Stage.loggedOut => const LoginScreen(),
+              Stage.loggedIn => const HomeScreen(),
+            },
+          ),
+        );
+      },
+    );
+  }
+}

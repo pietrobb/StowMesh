@@ -1,0 +1,274 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../api.dart';
+import '../app_scope.dart';
+import '../scan.dart';
+import '../steps.dart';
+import '../strings.dart';
+import '../theme/stow_theme.dart';
+
+/// Common part of the work screens: busy state, error/info banner, sending a step with "Retry" after a lost
+/// answer (same step id, so the server writes it once), yes/no questions.
+mixin WorkSteps<W extends StatefulWidget> on State<W> {
+  bool busy = false;
+  String? error;
+  String? info;
+  bool infoWarn = false; // the info is a warning (orange), not a success
+  WorkStep? pending; // step without an answer (network) — "Retry" sends it again with the same id
+
+  T get t => App.of(context).t;
+
+  /// Disabled buttons while a step is on the way or waits for "Retry".
+  bool get blocked => busy || pending != null;
+
+  void fail(Object e) {
+    HapticFeedback.heavyImpact();
+    SystemSound.play(SystemSoundType.alert);
+    if (mounted) {
+      setState(() {
+        error = errorText(t, e);
+        info = null;
+      });
+    }
+  }
+
+  void ok([String? text]) {
+    HapticFeedback.lightImpact();
+    setState(() {
+      error = null;
+      info = text;
+      infoWarn = false;
+    });
+  }
+
+  /// The step went through, but the person should notice something (orange).
+  void warn(String text) {
+    HapticFeedback.mediumImpact();
+    setState(() {
+      error = null;
+      info = text;
+      infoWarn = true;
+    });
+  }
+
+  Future<void> guard(Future<void> Function() work) async {
+    setState(() => busy = true);
+    try {
+      await work();
+    } catch (e) {
+      fail(e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  /// Sends a step and returns the answer; null when it failed (the error is shown, a step without an answer
+  /// stays pending for "Retry").
+  Future<Map<String, dynamic>?> run(WorkStep step) async {
+    pending = step;
+    try {
+      final r = await withSession(context, (s) => runStep(s, step));
+      pending = null;
+      error = null; // e.g. the network error before "Retry"
+      return r;
+    } on ApiException catch (e) {
+      if (!e.isNetwork) pending = null;
+      fail(e);
+      if (mounted) await onRejected(e);
+      return null;
+    }
+  }
+
+  /// Called after the server refused a step (e.g. reload when the task is already closed).
+  Future<void> onRejected(ApiException e) async {}
+
+  /// Sends the pending step again.
+  Future<void> retry();
+
+  /// Error (red block), warning (orange) or success (green) above what to scan.
+  Widget banner(Color color, Color fg, IconData icon, String text, {bool withRetry = false}) => Material(
+        color: color,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
+          child: Row(children: [
+            Icon(icon, size: 40, color: fg),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Text(text,
+                  key: const Key('work.message'),
+                  style: TextStyle(fontSize: 20, height: 1.25, fontWeight: FontWeight.w800, color: fg)),
+            ),
+            if (withRetry)
+              OutlinedButton.icon(
+                key: const Key('work.retry'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: fg,
+                  backgroundColor: Colors.transparent,
+                  side: BorderSide(color: fg, width: 2),
+                ),
+                onPressed: busy ? null : retry,
+                icon: const Icon(Icons.refresh),
+                label: Text(t('common.retry')),
+              ),
+          ]),
+        ),
+      );
+
+  /// The current error or info, for [WorkScaffold.messages].
+  List<Widget> messages(ThemeData theme) {
+    final c = theme.extension<StowColors>()!;
+    return [
+      if (error != null) banner(c.errorBlock, Colors.white, Icons.error, error!, withRetry: pending != null),
+      if (info != null && error == null)
+        infoWarn
+            ? banner(c.warnContainer, c.onWarnContainer, Icons.warning, info!)
+            : banner(c.doneBlock, Colors.white, Icons.check_circle, info!),
+    ];
+  }
+
+  /// Yes/no question in a panel at the bottom, under the thumb; it cannot be dismissed without an answer.
+  Future<bool?> askYesNo(String text, {IconData icon = Icons.help}) => showModalBottomSheet<bool>(
+        context: context,
+        isDismissible: false,
+        enableDrag: false,
+        isScrollControlled: true,
+        builder: (ctx) {
+          final cs = Theme.of(ctx).colorScheme;
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Icon(icon, size: 48),
+                const SizedBox(height: 12),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Text(text, textAlign: TextAlign.center, style: Theme.of(ctx).textTheme.headlineSmall),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                Row(children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('ask.no'),
+                      style: StowTheme.answerNo(cs),
+                      onPressed: () => Navigator.pop(ctx, false),
+                      icon: const Icon(Icons.close),
+                      label: Text(t('ask.no').toUpperCase()),
+                    ),
+                  ),
+                  const SizedBox(width: StowSizes.gapSecondary),
+                  Expanded(
+                    child: FilledButton.icon(
+                      key: const Key('ask.yes'),
+                      style: StowTheme.answerYes(),
+                      onPressed: () => Navigator.pop(ctx, true),
+                      icon: const Icon(Icons.check),
+                      label: Text(t('ask.yes').toUpperCase()),
+                    ),
+                  ),
+                ]),
+              ]),
+            ),
+          );
+        },
+      );
+}
+
+/// Quantity with big round − / + buttons; the number can also be typed.
+class QtyField extends StatelessWidget {
+  const QtyField({super.key, required this.controller, required this.uom, required this.fieldKey, this.small = false});
+
+  final TextEditingController controller;
+  final String uom;
+  final Key fieldKey;
+  final bool small; // one line inside a card (returns)
+
+  void _add(int d) {
+    final q = (num.tryParse(controller.text.replaceAll(',', '.')) ?? 0) + d;
+    if (q >= 0) controller.text = formatQty(q.toString());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final st = context.stowText;
+    final size = small ? 56.0 : StowSizes.qtyButton;
+    final style = StowTheme.qtyButton(cs).copyWith(
+      minimumSize: WidgetStatePropertyAll(Size.square(size)),
+      iconSize: WidgetStatePropertyAll(small ? 28 : 44),
+    );
+    return Row(children: [
+      IconButton.outlined(style: style, onPressed: () => _add(-1), icon: const Icon(Icons.remove)),
+      const SizedBox(width: 8),
+      Expanded(
+        child: ScanThrough(
+          controller: controller,
+          child: TextField(
+            key: fieldKey,
+            controller: controller,
+            textAlign: TextAlign.center,
+            style: small ? st.countHero.copyWith(fontSize: 34) : st.countHero,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              filled: false,
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(vertical: 4),
+              suffixText: uom,
+              suffixStyle: small ? st.countUnit.copyWith(fontSize: 16) : st.countUnit,
+              hintText: '0',
+              hintStyle: (small ? st.countHero.copyWith(fontSize: 34) : st.countHero).copyWith(color: cs.outlineVariant),
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: cs.onSurface, width: 3)),
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(width: 8),
+      IconButton.outlined(style: style, onPressed: () => _add(1), icon: const Icon(Icons.add)),
+    ]);
+  }
+}
+
+/// Expiry date ("best before") from the package of the goods; the earliest usable lot is picked first.
+Future<DateTime?> pickBestBefore(BuildContext context, DateTime? current) {
+  final now = DateTime.now();
+  return showDatePicker(
+      context: context, initialDate: current ?? now, firstDate: DateTime(now.year - 5), lastDate: DateTime(now.year + 20));
+}
+
+/// "2026-12-05" — a date as the server takes it.
+String isoDate(DateTime d) =>
+    '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+/// Code of a tag (sticker on a place or a pallet): TG + 10 digits.
+final tagRe = RegExp(r'^TG[0-9]{10}$');
+
+/// A line with a check mark: done or still to do.
+Widget checkLine(bool done, String text) => Builder(
+      builder: (context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(children: [
+          Icon(done ? Icons.check_circle : Icons.radio_button_unchecked,
+              size: 26, color: done ? context.stowColors.done : Theme.of(context).colorScheme.onSurfaceVariant),
+          const SizedBox(width: 10),
+          Expanded(child: Text(text, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600))),
+        ]),
+      ),
+    );
+
+/// Quantity from the field; null when it is not a number greater than zero.
+num? parseQty(String text) {
+  final q = num.tryParse(text.replaceAll(',', '.'));
+  return q == null || q <= 0 ? null : q;
+}
+
+/// "2.000" -> "2", "1.500" -> "1.5".
+String formatQty(String q) {
+  if (!q.contains('.')) return q;
+  var s = q.replaceFirst(RegExp(r'0+$'), '');
+  if (s.endsWith('.')) s = s.substring(0, s.length - 1);
+  return s;
+}

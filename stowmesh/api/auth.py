@@ -1,0 +1,340 @@
+"""Prihlásenie do API: tokeny zariadení, služobných účtov a relácií; PIN používateľa.
+
+Tri druhy tokenu (tabuľka api_token, v databáze iba SHA-256 odtlačok):
+  * zariadenie (čítačka, PC) — trvalý, bez používateľa; smie iba prihlásiť človeka (POST /v1/auth/login);
+  * služobný účet (ERP adaptér, kancelária) — trvalý, s pevným používateľom a jeho rolami;
+  * relácia — vznikne prihlásením loginom a PIN na zariadení, platí session_hours; nové prihlásenie na tom istom
+    zariadení ukončí predošlú reláciu (jedna otvorená relácia na zariadenie, work_session_open).
+Do logov ide iba prvých 8 znakov tokenu.
+"""
+import hashlib
+import hmac
+import logging
+import secrets
+import urllib.parse
+from dataclasses import dataclass
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..core import NOW, S, Ctx, insert
+from ..db import PG, DatabaseError, is_unique_violation
+from .errors import ApiError
+
+log = logging.getLogger("stowmesh.api")
+
+PIN_ITERATIONS = 200_000
+PIN_MIN_LEN = 6
+PIN_MAX_FAILURES = 5        # chybných PIN po sebe na jeden login …
+PIN_DEVICE_FAILURES = 10    # … alebo na jedno zariadenie (hádanie naprieč loginmi) …
+PIN_LOCK_MINUTES = 15       # … a prihlásenie je toľko minút zablokované
+EXPIRES = {PG: "now() + make_interval(mins => %(m)s)", "mssql": "DATEADD(minute, %(m)s, SYSDATETIMEOFFSET())"}
+
+
+# ------------------------------------------------------------------ odtlačky
+
+def new_token():
+    return secrets.token_urlsafe(32)
+
+
+def token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def hash_pin(pin):
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", pin.encode(), salt, PIN_ITERATIONS)
+    return f"pbkdf2_sha256${PIN_ITERATIONS}${salt.hex()}${dk.hex()}"
+
+
+_DUMMY = f"pbkdf2_sha256${PIN_ITERATIONS}${'00' * 16}${'00' * 32}"
+
+
+def verify_pin(pin, stored):
+    """Overí PIN; bez platného odtlačku (neexistujúci login, PIN nenastavený) počíta PBKDF2 naprázdno, aby čas
+    odpovede neprezradil, či login existuje (K13)."""
+    try:
+        algo, iterations, salt, dk = stored.split("$")
+        if algo != "pbkdf2_sha256":
+            raise ValueError(algo)
+        salt, iterations = bytes.fromhex(salt), int(iterations)
+    except (AttributeError, ValueError):
+        algo, iterations, salt, dk = _DUMMY.split("$")
+        salt, iterations, dk = bytes.fromhex(salt), int(iterations), None
+    got = hashlib.pbkdf2_hmac("sha256", pin.encode(), salt, iterations)
+    return dk is not None and hmac.compare_digest(got.hex(), dk)
+
+
+# ------------------------------------------------------------------ správa (CLI, testy)
+
+def register_device(db, code, kind="scanner"):
+    """Id zariadenia s daným kódom; ak neexistuje, založí ho."""
+    with db.begin() as c:
+        dev = c.scalar(f"SELECT id FROM {S}.device WHERE code = %(c)s", {"c": code})
+        return dev if dev is not None else insert(c, "device", dict(code=code, kind=kind))
+
+
+def issue_token(db, device_code, user_login=None, erp_code=None):
+    """Nový trvalý token zariadenia (user_login=None) alebo služobného účtu; erp_code viaže účet na systém ERP.
+    Vráti token — zobrazí sa iba raz."""
+    token = new_token()
+    with db.begin() as c:
+        dev = c.scalar(f"SELECT id FROM {S}.device WHERE code = %(c)s", {"c": device_code})
+        if dev is None:
+            raise ValueError(f"Zariadenie {device_code} neexistuje")
+        user = erp = None
+        if user_login is not None:
+            user = c.scalar(f"SELECT id FROM {S}.app_user WHERE login = %(l)s", {"l": user_login})
+            if user is None:
+                raise ValueError(f"Používateľ {user_login} neexistuje")
+        if erp_code is not None:
+            if user is None:
+                raise ValueError("Systém ERP sa viaže iba na služobný účet (zadaj aj používateľa)")
+            erp = c.scalar(f"SELECT id FROM {S}.erp_system WHERE code = %(c)s", {"c": erp_code})
+            if erp is None:
+                raise ValueError(f"Systém ERP {erp_code} neexistuje")
+        insert(c, "api_token", dict(token_hash=token_hash(token), device_id=dev, user_id=user, erp_system_id=erp))
+    return token
+
+
+def connect_link(server, token):
+    """Kód pripojenia pre čítačku (QR): adresa servera + token zariadenia; aplikácia app/ ho prečíta skenom."""
+    return "stowmesh://connect?" + urllib.parse.urlencode({"server": server, "token": token})
+
+
+def revoke_device(db, device_code):
+    """Zneplatní všetky tokeny zariadenia (stratená čítačka) a ukončí jeho reláciu."""
+    with db.begin() as c:
+        p = {"c": device_code}
+        dev = f"(SELECT id FROM {S}.device WHERE code = %(c)s)"
+        c.execute(f"UPDATE {S}.work_session SET ended_at = {NOW[c.dialect]} WHERE device_id = {dev} "
+                  "AND ended_at IS NULL", p)
+        return c.execute(f"UPDATE {S}.api_token SET revoked_at = {NOW[c.dialect]} WHERE device_id = {dev} "
+                         "AND revoked_at IS NULL", p)
+
+
+def set_pin(db, login, pin):
+    if not (PIN_MIN_LEN <= len(pin) <= 32):
+        raise ValueError(f"PIN musí mať {PIN_MIN_LEN} až 32 znakov")
+    with db.begin() as c:
+        if not c.execute(f"UPDATE {S}.app_user SET pin_hash = %(h)s WHERE login = %(l)s",
+                         {"h": hash_pin(pin), "l": login}):
+            raise ValueError(f"Používateľ {login} neexistuje")
+        c.execute(f"DELETE FROM {S}.pin_throttle WHERE subject = %(s)s", {"s": _login_subject(login)})
+        # nový PIN odhlási používateľa zo všetkých zariadení — kto poznal starý PIN, nepracuje ďalej (K24)
+        now, p = NOW[c.dialect], {"l": login}
+        mine = f"SELECT s.id FROM {S}.work_session s JOIN {S}.app_user u ON u.id = s.user_id " \
+               "WHERE u.login = %(l)s AND s.ended_at IS NULL"
+        c.execute(f"UPDATE {S}.api_token SET revoked_at = {now} WHERE revoked_at IS NULL AND session_id IN ({mine})", p)
+        c.execute(f"UPDATE {S}.work_session SET ended_at = {now} WHERE id IN ({mine})", p)
+
+
+# ------------------------------------------------------------------ overenie požiadavky
+
+@dataclass(frozen=True)
+class Principal:
+    """Kto volá: zariadenie, prípadne používateľ a jeho relácia."""
+    token_id: int
+    device_id: int
+    user_id: int | None
+    session_id: int | None
+    roles: frozenset
+    erp_system_id: int | None = None
+
+    def ctx(self, step_id, client_time=None):
+        return Ctx(user_id=self.user_id, device_id=self.device_id, session_id=self.session_id,
+                   client_step_id=step_id, client_time=client_time)
+
+
+def authenticate(db, token):
+    """Principal pre platný token, inak None (neznámy, zneplatnený, expirovaný, neaktívny používateľ, ukončená relácia)."""
+    with db.connect() as c:
+        t = c.one(f"""
+SELECT t.id, t.device_id, t.user_id, t.session_id, t.erp_system_id
+  FROM {S}.api_token t
+  LEFT JOIN {S}.app_user u ON u.id = t.user_id
+  LEFT JOIN {S}.work_session s ON s.id = t.session_id
+ WHERE t.token_hash = %(h)s AND t.revoked_at IS NULL
+   AND (t.expires_at IS NULL OR t.expires_at > {NOW[c.dialect]})
+   AND (t.user_id IS NULL OR u.is_active = %(yes)s)
+   AND (t.session_id IS NULL OR s.ended_at IS NULL)""", {"h": token_hash(token), "yes": True})
+        if t is None:
+            return None
+        roles = frozenset(c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": t.user_id})
+                          if t.user_id is not None else ())
+    return Principal(t.id, t.device_id, t.user_id, t.session_id, roles, t.erp_system_id)
+
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+def principal(request: Request, cred: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> Principal:
+    if cred is None:
+        raise ApiError(401, "unauthorized", "Chýba token (Authorization: Bearer …)")
+    request.state.token_prefix = cred.credentials[:8]
+    who = authenticate(request.app.state.db, cred.credentials)
+    if who is None:
+        raise ApiError(401, "invalid_token", "Neplatný alebo expirovaný token")
+    request.state.who = who
+    return who
+
+
+def user(who: Principal = Depends(principal)) -> Principal:
+    """Principal s používateľom — token zariadenia sám nestačí, najprv sa treba prihlásiť."""
+    if who.user_id is None:
+        raise ApiError(403, "login_required", "Token zariadenia smie iba prihlásiť používateľa")
+    return who
+
+
+def staff(who: Principal = Depends(user)) -> Principal:
+    """Skladové čítania: token adaptéra ERP (viazaný na systém ERP) ich nesmie — vidí iba výmenu správ a doklady
+    svojho systému ERP (K12)."""
+    if who.erp_system_id is not None:
+        raise ApiError(403, "erp_adapter", "Token adaptéra ERP vidí iba správy a doklady svojho systému ERP")
+    return who
+
+
+def erp_scope(who, erp_system_id):
+    """Systém ERP, na ktorý sa obmedzí čítanie dokladov: token adaptéra vždy svoj, ostatní voliteľný filter."""
+    if who.erp_system_id is None:
+        return erp_system_id
+    if erp_system_id is not None and erp_system_id != who.erp_system_id:
+        raise ApiError(403, "forbidden", "Adaptér ERP vidí iba doklady svojho systému ERP")
+    return who.erp_system_id
+
+
+# ------------------------------------------------------------------ prihlásenie a odhlásenie
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    login: str = Field(min_length=1, max_length=64)
+    pin: str = Field(min_length=1, max_length=32)
+
+
+router = APIRouter(prefix="/v1/auth", tags=["auth"])
+
+
+def _login_subject(login):
+    return f"login:{login}"
+
+
+def _device_subject(device_id):
+    return f"device:{device_id}"
+
+
+class _Locked(Exception):
+    pass
+
+
+def _ensure_throttle(db, subjects):
+    with db.connect() as c:
+        have = set(c.column(f"SELECT subject FROM {S}.pin_throttle WHERE subject IN (%(a)s, %(b)s)",
+                            {"a": subjects[0], "b": subjects[1]}))
+    for s in subjects:
+        if s in have:
+            continue
+        try:
+            with db.begin() as c:
+                insert(c, "pin_throttle", dict(subject=s), returning=False)
+        except DatabaseError as e:
+            if not is_unique_violation(e):               # súbežný pokus riadok práve založil
+                raise
+
+
+def _take_attempt(db, login, device_id):
+    """Vezme pokus o PIN ešte pred jeho overením — na zariadenie aj na login (aj neexistujúci, aby 429 neprezradilo,
+    či login existuje). Každý podmienený UPDATE zamkne svoj riadok, takže ani súbežné požiadavky neoveria viac ako
+    PIN_MAX_FAILURES PIN-ov na login a PIN_DEVICE_FAILURES na zariadenie; potom je prihlásenie zablokované na
+    PIN_LOCK_MINUTES. Počíta sa v okne PIN_LOCK_MINUTES od prvej chyby (staré preklepy sa nesčítajú naprieč zmenami).
+    Úspešné prihlásenie vynuluje počítadlo svojho loginu, zariadeniu vráti iba svoj pokus — inak by skladník
+    vlastným PIN-om medzi pokusmi mazal limit hádania cudzích loginov. Vráti None (pokus vzatý), "device" alebo "login"."""
+    subjects = (_device_subject(device_id), _login_subject(login))
+    _ensure_throttle(db, subjects)
+    try:
+        with db.begin() as c:
+            now, exp = NOW[c.dialect], EXPIRES[c.dialect]
+            fresh = f"(window_until IS NULL OR window_until <= {now})"     # okno vypršalo → počíta sa od nuly
+            count = f"CASE WHEN {fresh} THEN 1 ELSE failures + 1 END"
+            for what, subject, n in (("device", subjects[0], PIN_DEVICE_FAILURES),
+                                     ("login", subjects[1], PIN_MAX_FAILURES)):
+                if not c.execute(f"""UPDATE {S}.pin_throttle
+   SET locked_until = CASE WHEN {count} >= %(n)s THEN {exp} ELSE NULL END,
+       window_until = CASE WHEN {count} >= %(n)s THEN NULL WHEN {fresh} THEN {exp} ELSE window_until END,
+       failures = CASE WHEN {count} >= %(n)s THEN 0 ELSE {count} END
+ WHERE subject = %(s)s AND (locked_until IS NULL OR locked_until <= {now})""",
+                                 {"n": n, "m": PIN_LOCK_MINUTES, "s": subject}):
+                    raise _Locked(what)
+    except _Locked as e:
+        return e.args[0]
+    return None
+
+
+@router.post("/login", summary="Prihlásenie človeka na zariadení (token zariadenia + login a PIN)")
+def login(body: LoginRequest, request: Request, who: Principal = Depends(principal)):
+    if who.user_id is not None:
+        raise ApiError(403, "device_token_required", "Prihlásiť sa dá iba tokenom zariadenia")
+    db = request.app.state.db
+    login_name = body.login.strip()
+    locked = _take_attempt(db, login_name, who.device_id)
+    if locked is not None:
+        log.warning("prihlásenie zablokované (%s): login=%s zariadenie=%s", locked, body.login, who.device_id)
+        if locked == "device":
+            raise ApiError(429, "device_locked", f"Priveľa chybných PIN na tomto zariadení — skúste o "
+                                                 f"{PIN_LOCK_MINUTES} minút")
+        raise ApiError(429, "pin_locked", f"Priveľa chybných PIN — skúste o {PIN_LOCK_MINUTES} minút "
+                                          "alebo požiadajte vedúceho o nový PIN")
+    with db.connect() as c:
+        u = c.one(f"SELECT id, login, display_name, lang, pin_hash, is_active FROM {S}.app_user WHERE login = %(l)s",
+                  {"l": login_name})
+    ok = verify_pin(body.pin, u.pin_hash if u is not None else None)    # PBKDF2 aj bez loginu (rovnaký čas)
+    if u is None or not u.is_active or not ok:
+        log.warning("prihlásenie zamietnuté: login=%s zariadenie=%s", body.login, who.device_id)
+        raise ApiError(401, "bad_login", "Nesprávne meno alebo PIN")
+    token = new_token()
+    hours = request.app.state.session_hours
+    with db.begin() as c:
+        now, p = NOW[c.dialect], {"d": who.device_id}
+        c.execute(f"UPDATE {S}.api_token SET revoked_at = {now} WHERE session_id IN "
+                  f"(SELECT id FROM {S}.work_session WHERE device_id = %(d)s AND ended_at IS NULL)", p)
+        c.execute(f"UPDATE {S}.work_session SET ended_at = {now} WHERE device_id = %(d)s AND ended_at IS NULL", p)
+        c.execute(f"UPDATE {S}.device SET last_seen = {now} WHERE id = %(d)s", p)
+        c.execute(f"UPDATE {S}.pin_throttle SET failures = 0, locked_until = NULL, window_until = NULL "
+                  "WHERE subject = %(b)s AND (failures > 0 OR locked_until IS NOT NULL)",
+                  {"b": _login_subject(login_name)})
+        # zariadeniu sa vráti iba tento pokus, chyby pred ním ostanú (K13: vlastný PIN nemaže limit hádania)
+        c.execute(f"UPDATE {S}.pin_throttle SET failures = failures - 1 "
+                  "WHERE subject = %(a)s AND failures > 0 AND locked_until IS NULL",
+                  {"a": _device_subject(who.device_id)})
+        sid = insert(c, "work_session", dict(user_id=u.id, device_id=who.device_id))
+        tid = insert(c, "api_token", dict(token_hash=token_hash(token), device_id=who.device_id, user_id=u.id,
+                                          session_id=sid))
+        c.execute(f"UPDATE {S}.api_token SET expires_at = {EXPIRES[c.dialect]} WHERE id = %(id)s",
+                  {"m": int(hours * 60), "id": tid})
+        roles = sorted(c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": u.id}))
+    return {"token": token, "session_id": sid, "expires_in_hours": hours,
+            "user": {"id": u.id, "login": u.login, "display_name": u.display_name, "lang": u.lang}, "roles": roles}
+
+
+@router.post("/logout", summary="Odhlásenie — ukončí reláciu a zneplatní jej token")
+def logout(request: Request, who: Principal = Depends(principal)):
+    if who.session_id is None:
+        raise ApiError(403, "session_required", "Odhlásiť sa dá iba token relácie")
+    with request.app.state.db.begin() as c:
+        now, p = NOW[c.dialect], {"s": who.session_id}
+        c.execute(f"UPDATE {S}.api_token SET revoked_at = {now} WHERE session_id = %(s)s AND revoked_at IS NULL", p)
+        c.execute(f"UPDATE {S}.work_session SET ended_at = {now} WHERE id = %(s)s AND ended_at IS NULL", p)
+    return {"session_id": who.session_id, "ended": True}
+
+
+@router.get("/me", summary="Kto som a ktoré príkazy smiem volať")
+def me(request: Request, who: Principal = Depends(principal)):
+    from .commands import allowed_commands
+    out = {"device_id": who.device_id, "user_id": who.user_id, "session_id": who.session_id,
+           "erp_system_id": who.erp_system_id,
+           "roles": sorted(who.roles), "commands": allowed_commands(who.roles) if who.user_id else []}
+    if who.user_id is not None:
+        with request.app.state.db.connect() as c:
+            u = c.one(f"SELECT login, display_name, lang FROM {S}.app_user WHERE id = %(u)s", {"u": who.user_id})
+        out["user"] = dict(u)
+    return out
