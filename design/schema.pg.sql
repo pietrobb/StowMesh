@@ -67,7 +67,7 @@ CREATE TABLE stowmesh.app_user (
     id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),
     login VARCHAR(64) NOT NULL,
     display_name VARCHAR(200) NOT NULL,
-    lang VARCHAR(2) DEFAULT 'sk' NOT NULL CONSTRAINT app_user_lang_check CHECK (lang IN ('sk', 'hu', 'en')),
+    lang VARCHAR(3) CONSTRAINT app_user_lang_check CHECK (lang ~ '^[a-z]{2,3}$'),   -- ISO 639; NULL = language of the device
     pin_hash VARCHAR(200),
     is_active BOOLEAN DEFAULT true NOT NULL,
     CONSTRAINT app_user_pkey PRIMARY KEY (id),

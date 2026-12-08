@@ -338,3 +338,17 @@ def me(request: Request, who: Principal = Depends(principal)):
             u = c.one(f"SELECT login, display_name, lang FROM {S}.app_user WHERE id = %(u)s", {"u": who.user_id})
         out["user"] = dict(u)
     return out
+
+
+class LangRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lang: str | None = Field(pattern=r"^[a-z]{2,3}$")      # ISO 639; null = jazyk zariadenia
+
+
+@router.put("/me/lang", summary="Jazyk prihláseného človeka (aplikácia ho ukáže na každom zariadení)")
+def set_my_lang(body: LangRequest, request: Request, who: Principal = Depends(principal)):
+    if who.session_id is None:
+        raise ApiError(403, "session_required", "Jazyk si nastaví iba prihlásený človek")
+    with request.app.state.db.begin() as c:
+        c.execute(f"UPDATE {S}.app_user SET lang = %(l)s WHERE id = %(u)s", {"l": body.lang, "u": who.user_id})
+    return {"lang": body.lang}

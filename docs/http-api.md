@@ -20,6 +20,8 @@ Every request carries `Authorization: Bearer <token>`. There are three kinds of 
 
 - Logging in ends any open session on the device. `POST /v1/auth/logout` ends the session; `GET /v1/auth/me` says who
   you are and which commands you may call.
+- `PUT /v1/auth/me/lang {"lang": "de"}` sets the language of the logged-in person (ISO 639 code, 2–3 lowercase
+  letters; `null` = the language of the device). The app shows it on every device the person logs in on.
 - **PIN limits:** 5 wrong PINs for one login (also a non-existent one) or 10 on one device within 15 minutes lock
   logins for 15 minutes (429 `pin_locked` / `device_locked`). A PIN has at least 6 characters; the answer and its
   timing do not reveal whether a login exists. A new PIN ends the user's sessions.

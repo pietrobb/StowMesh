@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 from stowmesh.api import create_app
 from stowmesh.api.auth import connect_link, issue_token, register_device, set_pin
 from stowmesh.api.commands import PARAMS, ROLES
+from stowmesh.core import S
+from stowmesh.db import DatabaseError
 from stowmesh.domain import COMMANDS, _insert
 
 ALL_ROLES = {"picker", "receiver", "counter", "packer", "supervisor", "office", "admin", "integration", "lender"}
@@ -146,6 +148,24 @@ def test_logout_and_relogin_revoke(api):
     assert api.post("/v1/auth/logout", second).status_code == 200
     assert me(second).status_code == 401
     assert api.post("/v1/auth/logout", api.erp).json()["error"] == "session_required"
+
+
+def test_my_language(api):
+    jano = api.login(api.rf1, "jano", "123456")
+    h = {"Authorization": f"Bearer {jano}"}
+    put = lambda tok, lang: api.client.put("/v1/auth/me/lang", json={"lang": lang},  # noqa: E731
+                                           headers={"Authorization": f"Bearer {tok}"})
+    assert put(jano, "de").json() == {"lang": "de"}
+    assert api.client.get("/v1/auth/me", headers=h).json()["user"]["lang"] == "de"
+    again = api.login(api.rf2, "jano", "123456")                            # jazyk ide s človekom na iné zariadenie
+    assert api.client.get("/v1/auth/me", headers={"Authorization": f"Bearer {again}"}).json()["user"]["lang"] == "de"
+    for bad in ("DE", "deutsch", "d", "de-AT", "1a"):
+        r = put(again, bad)
+        assert (r.status_code, r.json()["error"]) == (422, "invalid_request"), bad
+    assert put(again, None).json() == {"lang": None}                         # späť na jazyk zariadenia
+    assert put(api.rf1, "en").json()["error"] == "session_required"           # token zariadenia nemá človeka
+    with pytest.raises(DatabaseError), api.w.db.begin() as c:                 # ani mimo API iný tvar kódu
+        c.execute(f"UPDATE {S}.app_user SET lang = 'DE' WHERE login = 'jano'")
 
 
 def test_pin_lockout(api):

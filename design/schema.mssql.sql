@@ -69,7 +69,7 @@ CREATE TABLE stowmesh.app_user (
     id INTEGER NOT NULL IDENTITY(1,1),
     login NVARCHAR(64) NOT NULL,
     display_name NVARCHAR(200) NOT NULL,
-    lang NVARCHAR(2) NOT NULL DEFAULT 'sk' CONSTRAINT app_user_lang_check CHECK (lang IN ('sk', 'hu', 'en')),
+    lang NVARCHAR(3) NULL CONSTRAINT app_user_lang_check CHECK (lang NOT LIKE '%[^a-z]%' COLLATE Latin1_General_BIN2 AND LEN(lang) BETWEEN 2 AND 3 AND DATALENGTH(lang) = 2 * LEN(lang)),   -- ISO 639; NULL = language of the device
     pin_hash NVARCHAR(200) NULL,
     is_active BIT NOT NULL DEFAULT 1,
     CONSTRAINT app_user_pkey PRIMARY KEY (id),
