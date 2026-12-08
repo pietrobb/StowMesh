@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'app_scope.dart';
 import 'scan.dart';
@@ -74,8 +75,11 @@ class _StowmeshAppState extends State<StowmeshApp> with WidgetsBindingObserver {
           scanner: widget.scanner,
           child: MaterialApp(
             navigatorKey: _nav,
-            title: t('app'),
+            title: 'Stowmesh',
             debugShowCheckedModeBanner: false,
+            locale: Locale(t.lang),   // dialogs, date picker, text direction in the same language as the app
+            supportedLocales: [for (final c in T.codes) Locale(c)],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             theme: StowTheme.light(),
             darkTheme: StowTheme.dark(),
             themeMode: ThemeMode.light, // the light theme has the highest contrast under warehouse lamps

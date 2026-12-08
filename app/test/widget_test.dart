@@ -33,17 +33,11 @@ void main() {
     expect(ApiClient.normalizeBaseUrl('https://example.com/stowmesh/'), 'https://example.com/stowmesh');
   });
 
-  test('every text exists in every language', () {
-    final en = T.keysOf('en')..remove('app');
-    expect(T.keysOf('sk').difference(en), isEmpty);
-    expect(en.difference(T.keysOf('sk')), isEmpty);
-  });
-
   test('server errors: Slovak keeps the exact server message, other languages get the code translated', () {
     final e = ApiException(409, 'insufficient_stock', 'Na lokácii je voľných 3, nie 5');
     expect(errorText(T('sk'), e), 'Na lokácii je voľných 3, nie 5');
     expect(errorText(T('en'), e), 'Not enough free stock there');
-    expect(errorText(T('de'), e), 'Not enough free stock there');            // unknown language = English
+    expect(errorText(T('xx'), e), 'Not enough free stock there');            // unknown language = English
     expect(errorText(T('sk'), ApiException(500, 'internal', 'Interná chyba servera')), 'Chyba servera — povedz vedúcemu');
     expect(errorText(T('en'), ApiException(409, 'brand_new', 'Nový kód')), 'Nový kód');   // unknown code: server text
     expect(errorText(T('en'), ApiException(409, 'brand_new', '')), 'brand_new');

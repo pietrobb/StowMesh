@@ -1,0 +1,29 @@
+import 'en.dart';
+import 'plural.dart';
+import 'sk.dart';
+
+/// One language of the app.
+///
+/// Adding a language:
+///   1. copy en.dart to <code>.dart and translate the values (keys and {placeholders} stay as they are;
+///      count texts need one key per plural category of the language, see plural.dart),
+///   2. add one line to [languages] below,
+///   3. run `flutter test` — test/l10n_test.dart checks that nothing is missing.
+class Language {
+  const Language(this.code, this.name, this.plural, this.texts);
+
+  /// ISO 639-1 code; the server stores the same code for each user.
+  final String code;
+
+  /// Name of the language in the language itself, shown in the language menu.
+  final String name;
+
+  final Plural plural;
+  final Map<String, String> texts;
+}
+
+/// Every language of the app, in the order of the language menu. English is the reference and the fallback.
+const languages = <Language>[
+  Language('en', 'English', oneOther, en),
+  Language('sk', 'Slovenčina', czechSlovak, sk),
+];

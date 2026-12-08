@@ -97,5 +97,24 @@ The build looks for `key.properties` in `$STOWMESH_KEY_PROPERTIES`, `android/key
 `~/.stowmesh/key.properties` (first found; `storeFile` is relative to it). Without it the release APK is signed with
 the debug key and the build prints a warning — good for tests only.
 
+## Languages
+
+Every text of the app is in `lib/l10n/`, one file per language (`en.dart`, `sk.dart`, …); `lib/l10n/languages.dart`
+lists the languages with their own names and plural rules. English is the reference: a text missing in another
+language is shown in English. Dialogs and the date picker come from Flutter in the same language.
+
 Server error messages are shown in the app's language by their error code (`error` in the answer); an unknown code
 shows the server's own message.
+
+To add a language:
+
+1. Copy `lib/l10n/en.dart` to `lib/l10n/<code>.dart` (ISO 639-1 code, e.g. `sv`) and translate the values. Keys and
+   `{placeholders}` stay as they are. Count texts (`home.pick.one`, `home.pick.other` …) need one key per plural form
+   of the language — `lib/l10n/plural.dart` has the rules (`one`/`few`/`many`/`other`); add a rule there if the
+   language needs a new one.
+2. Add one line to `languages` in `lib/l10n/languages.dart`.
+3. Run `flutter test test/l10n_test.dart` — it checks that every text exists, has the same placeholders and the right
+   plural forms, and that Flutter has its dialogs in the language.
+
+Flutter sets the text direction by the language; the screens have not been checked right to left yet (Arabic,
+Hebrew).
