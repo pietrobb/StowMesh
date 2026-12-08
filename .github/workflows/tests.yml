@@ -53,3 +53,32 @@ jobs:
         run: python tools/synth.py domain --size tiny --seed ${{ github.run_number }}
       - name: Celá sada testov
         run: python -m pytest tests -q -p no:cacheprovider
+
+  # Aplikácia pre čítačky: analýza, testy (všetky jazyky, obrazovka 360 × 640) a APK ako artefakt behu.
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.38.6"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - name: APK (bez key.properties podpísané ladiacim kľúčom — iba na skúšku)
+        run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stowmesh-scanner-apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 14
