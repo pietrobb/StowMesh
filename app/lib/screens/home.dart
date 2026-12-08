@@ -184,7 +184,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 physics: const NeverScrollableScrollPhysics(),
                 mainAxisSpacing: 12,
                 crossAxisSpacing: 12,
-                childAspectRatio: MediaQuery.sizeOf(context).width < 380 ? 0.95 : 0.9,
+                childAspectRatio: MediaQuery.sizeOf(context).width < 380 ? 0.85 : 0.9,
                 children: [for (final e in entries) _tile(context, e)],
               ),
             ),

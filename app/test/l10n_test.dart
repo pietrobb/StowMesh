@@ -26,7 +26,7 @@ void main() {
     for (final c in codes) {
       expect(RegExp(r'^[a-z]{2,3}$').hasMatch(c), isTrue, reason: c);
     }
-    expect(codes.length, greaterThanOrEqualTo(2));
+    expect(codes, containsAll(['en', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'pl', 'cs', 'sk', 'hu', 'ro', 'uk']));
   });
 
   for (final lang in languages) {
@@ -76,6 +76,12 @@ void main() {
     expect(T('en').n('home.pick', 3), '3 tasks');
     expect(T('sk').n('home.pick', 3), T('sk')('home.pick.few', {'n': 3}));
     expect(T('sk').n('home.pick', 7), T('sk')('home.pick.other', {'n': 7}));
+    expect(T('pl').n('home.pick', 5), '5 zadań');
+    expect(T('pl').n('home.pick', 22), '22 zadania');
+    expect(T('uk').n('home.pick', 21), '21 завдання');
+    expect(T('ro').n('home.pick', 3), '3 sarcini');
+    expect(T('ro').n('home.pick', 20), '20 de sarcini');
+    expect(T('fr').n('home.pick', 0), '0 tâche');
     expect(T('xx').lang, 'en');
     expect(T(null).lang, 'en');
     expect(T('SK').lang, 'sk');

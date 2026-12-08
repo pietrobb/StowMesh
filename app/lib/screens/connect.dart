@@ -145,14 +145,19 @@ class _ConnectScreenState extends State<ConnectScreen> with ScanListener {
                 Row(
                   children: [
                     Expanded(child: Divider(color: c.disabled)),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Text(
-                        t('connect.or_manual'),
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ConstrainedBox(
+                      // a long text wraps instead of pushing the lines off the screen
+                      constraints: const BoxConstraints(maxWidth: 240),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          t('connect.or_manual'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ),
@@ -225,7 +230,10 @@ class _ReadCard extends StatelessWidget {
           children: [
             Text(t('connect.bad_link'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
-            Text(t('connect.read', {'source': t('scan.src.${scan.source.name}')}), style: const TextStyle(fontSize: 15)),
+            Text(
+              t('connect.read', {'source': t('scan.src.${scan.source.name}')}),
+              style: const TextStyle(fontSize: 15),
+            ),
             Text(
               type == null || type.isEmpty ? scan.code : '${scan.code}  ·  $type',
               style: const TextStyle(fontFamily: kStowMono, fontSize: 17),

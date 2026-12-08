@@ -5,10 +5,13 @@ import 'es.dart';
 import 'fr.dart';
 import 'hu.dart';
 import 'it.dart';
+import 'nl.dart';
 import 'plural.dart';
 import 'pl.dart';
 import 'pt.dart';
+import 'ro.dart';
 import 'sk.dart';
+import 'uk.dart';
 
 /// One language of the app.
 ///
@@ -39,7 +42,10 @@ const languages = <Language>[
   Language('fr', 'Français', zeroOneOther, fr),
   Language('it', 'Italiano', oneOther, it),
   Language('hu', 'Magyar', oneOther, hu),
+  Language('nl', 'Nederlands', oneOther, nl),
   Language('pl', 'Polski', polish, pl),
   Language('pt', 'Português', zeroOneOther, pt),
+  Language('ro', 'Română', romanian, ro),
   Language('sk', 'Slovenčina', czechSlovak, sk),
+  Language('uk', 'Українська', eastSlavic, uk),
 ];
