@@ -27,8 +27,9 @@ String errorText(T t, Object e) {
     const always = {'bad_login', 'invalid_token', 'internal', 'invalid_request'};   // no useful detail from the server
     final known = t.has(key);
     if (known && (always.contains(e.code) || t.lang != T.serverLanguage || e.message.isEmpty)) return t(key);
-    if (e.message.isNotEmpty) return e.message;
-    return e.code;
+    // a code newer than this app: never show the server-language text to someone working in another language
+    if (e.message.isNotEmpty && t.lang == T.serverLanguage) return e.message;
+    return t('err.unknown_code', {'code': e.code});
   }
   return '$e';
 }

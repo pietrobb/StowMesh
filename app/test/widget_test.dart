@@ -39,8 +39,23 @@ void main() {
     expect(errorText(T('en'), e), 'Not enough free stock there');
     expect(errorText(T('xx'), e), 'Not enough free stock there');            // unknown language = English
     expect(errorText(T('sk'), ApiException(500, 'internal', 'Interná chyba servera')), 'Chyba servera — povedz vedúcemu');
-    expect(errorText(T('en'), ApiException(409, 'brand_new', 'Nový kód')), 'Nový kód');   // unknown code: server text
-    expect(errorText(T('en'), ApiException(409, 'brand_new', '')), 'brand_new');
+    // a code newer than the app: server text only in the server language, otherwise a translated general text
+    expect(errorText(T('sk'), ApiException(409, 'brand_new', 'Nový kód')), 'Nový kód');
+    expect(errorText(T('en'), ApiException(409, 'brand_new', 'Nový kód')),
+        'The server refused the step (brand_new) — tell the supervisor');
+    expect(errorText(T('de'), ApiException(409, 'brand_new', '')), contains('(brand_new)'));
+    // errors met on the floor are in the worker's language, never the server's Slovak text
+    for (final (code, sk) in [
+      ('wrong_location', 'Tovar úlohy je rezervovaný na inom mieste'),
+      ('device_locked', 'Priveľa chybných PIN na tomto zariadení — skúste o 15 min'),
+      ('not_at_location', 'Úloha na tomto mieste už nič nemá — pokračuj na ďalšie miesto'),
+    ]) {
+      for (final lang in ['de', 'fr', 'uk']) {
+        final text = errorText(T(lang), ApiException(409, code, sk));
+        expect(text, isNot(sk));
+        expect(text, T(lang)('err.$code'));
+      }
+    }
     expect(errorText(T('sk'), ApiException(409, 'bad_qty', '')), 'Nesprávny počet');
     expect(errorText(T('en'), ApiException(0, 'network', 'x')), 'Server not reachable. Check Wi-Fi and the server address.');
   });

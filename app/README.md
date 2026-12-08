@@ -108,8 +108,10 @@ Ukrainian. The person picks the language with the globe button at the top of the
 after login it is kept on the server (`PUT /v1/auth/me/lang`) and follows the person to every device, before login
 it is kept on the device. Without a choice the app follows the language of the device.
 
-Server error messages are shown in the app's language by their error code (`error` in the answer); an unknown code
-shows the server's own message.
+Server error messages are shown in the app's language by their error code (`error` in the answer, key `err.<code>`).
+`tests/test_error_texts.py` fails when the server can send a code without an English text, and the Flutter tests
+then require it in every language. A code newer than the installed app shows a general translated message with the
+code; only people working in the server language see the server's own, more detailed message.
 
 To add a language:
 
