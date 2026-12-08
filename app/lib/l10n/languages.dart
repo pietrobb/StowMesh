@@ -3,7 +3,11 @@ import 'de.dart';
 import 'en.dart';
 import 'es.dart';
 import 'fr.dart';
+import 'hu.dart';
+import 'it.dart';
 import 'plural.dart';
+import 'pl.dart';
+import 'pt.dart';
 import 'sk.dart';
 
 /// One language of the app.
@@ -33,5 +37,9 @@ const languages = <Language>[
   Language('de', 'Deutsch', oneOther, de),
   Language('es', 'Español', oneOther, es),
   Language('fr', 'Français', zeroOneOther, fr),
+  Language('it', 'Italiano', oneOther, it),
+  Language('hu', 'Magyar', oneOther, hu),
+  Language('pl', 'Polski', polish, pl),
+  Language('pt', 'Português', zeroOneOther, pt),
   Language('sk', 'Slovenčina', czechSlovak, sk),
 ];
