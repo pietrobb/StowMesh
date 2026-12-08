@@ -103,6 +103,11 @@ Every text of the app is in `lib/l10n/`, one file per language (`en.dart`, `sk.d
 lists the languages with their own names and plural rules. English is the reference: a text missing in another
 language is shown in English. Dialogs and the date picker come from Flutter in the same language.
 
+Languages: English, Czech, German, Spanish, French, Italian, Hungarian, Dutch, Polish, Portuguese, Romanian, Slovak,
+Ukrainian. The person picks the language with the globe button at the top of the connect, login and home screens;
+after login it is kept on the server (`PUT /v1/auth/me/lang`) and follows the person to every device, before login
+it is kept on the device. Without a choice the app follows the language of the device.
+
 Server error messages are shown in the app's language by their error code (`error` in the answer); an unknown code
 shows the server's own message.
 
@@ -114,7 +119,8 @@ To add a language:
    language needs a new one.
 2. Add one line to `languages` in `lib/l10n/languages.dart`.
 3. Run `flutter test test/l10n_test.dart` — it checks that every text exists, has the same placeholders and the right
-   plural forms, and that Flutter has its dialogs in the language.
+   plural forms, and that Flutter has its dialogs in the language. `test/l10n_screens_test.dart` opens every screen
+   in every language on a 360 × 640 reader and fails on any text that does not fit.
 
 Flutter sets the text direction by the language; the screens have not been checked right to left yet (Arabic,
 Hebrew).
