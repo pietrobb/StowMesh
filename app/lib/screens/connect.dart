@@ -4,6 +4,7 @@ import '../app_scope.dart';
 import '../connect_link.dart';
 import '../scan.dart';
 import '../theme/stow_theme.dart';
+import '../widgets/language_button.dart';
 import '../widgets/scan_bar.dart';
 import '../widgets/stow_ui.dart';
 import 'camera_scan.dart';
@@ -77,6 +78,7 @@ class _ConnectScreenState extends State<ConnectScreen> with ScanListener {
         children: [
           BrandHeader(
             title: t('connect.title'),
+            trailing: const LanguageButton(),
             under: Text(
               t('connect.hint'),
               style: TextStyle(fontSize: 17, height: 1.4, color: Colors.white.withValues(alpha: 0.85)),

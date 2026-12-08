@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
 import '../theme/stow_theme.dart';
+import '../widgets/language_button.dart';
 import '../widgets/stow_ui.dart';
 
 /// A person logs in on the connected device with name and PIN.
@@ -113,11 +114,14 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ],
             ),
-            trailing: PopupMenuButton<String>(
-              iconColor: Colors.white,
-              onSelected: (_) => _disconnect(),
-              itemBuilder: (_) => [PopupMenuItem(value: 'disconnect', child: Text(t('login.disconnect')))],
-            ),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              const LanguageButton(),
+              PopupMenuButton<String>(
+                iconColor: Colors.white,
+                onSelected: (_) => _disconnect(),
+                itemBuilder: (_) => [PopupMenuItem(value: 'disconnect', child: Text(t('login.disconnect')))],
+              ),
+            ]),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),

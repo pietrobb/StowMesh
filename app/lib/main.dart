@@ -67,7 +67,7 @@ class _StowmeshAppState extends State<StowmeshApp> with WidgetsBindingObserver {
     return ListenableBuilder(
       listenable: session,
       builder: (context, _) {
-        final lang = session.user?.lang ?? WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+        final lang = session.lang ?? WidgetsBinding.instance.platformDispatcher.locale.languageCode;
         final t = T(lang);
         return App(
           session: session,

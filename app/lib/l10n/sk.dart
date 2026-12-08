@@ -477,4 +477,6 @@ const Map<String, String> sk = {
   'login.pin_clear': 'Zmazať',
   'connect.or_manual': 'alebo zadaj ručne',
   'connect.scan_btn': 'NASKENOVAŤ QR KÓD',
+  'lang.title': 'Jazyk',
+  'lang.device': 'Jazyk zariadenia',
 };

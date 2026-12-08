@@ -12,6 +12,7 @@ const deviceToken = 'dev-token';
 class FakeServer {
   String? session;
   bool loggedOut = false;
+  String? userLang = 'sk';
   final calls = <String>[];
   final commands = <Map<String, dynamic>>[]; // bodies of POST /v1/commands/*, with 'command'
   final _steps = <String, Map<String, dynamic>>{};
@@ -332,8 +333,12 @@ class FakeServer {
             : _json(200, {
                 'device_id': 1, 'user_id': 5, 'session_id': 9, 'roles': ['picker'],
                 'commands': userCommands,
-                'user': {'login': 'jano', 'display_name': 'Ján', 'lang': 'sk'},
+                'user': {'login': 'jano', 'display_name': 'Ján', 'lang': userLang},
               });
+      case '/v1/auth/me/lang':
+        if (!isSession) return _json(403, {'error': 'session_required', 'message': 'Iba prihlásený človek'});
+        userLang = (jsonDecode(r.body) as Map<String, dynamic>)['lang'] as String?;
+        return _json(200, {'lang': userLang});
       case '/v1/auth/login':
         final b = jsonDecode(r.body) as Map<String, dynamic>;
         if (b['login'] != 'jano' || b['pin'] != '1234') {

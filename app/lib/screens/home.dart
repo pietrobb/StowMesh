@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_scope.dart';
 import '../session.dart';
 import '../theme/activity.dart';
+import '../widgets/language_button.dart';
 import '../widgets/stow_ui.dart';
 import 'count.dart';
 import 'issue.dart';
@@ -204,16 +205,20 @@ class _HomeScreenState extends State<HomeScreen> {
       title: s.user?.displayName ?? '',
       titleKey: const Key('home.name'),
       under: total > 0 ? BrandPill(t('home.waiting', {'n': '$total'}), key: const Key('home.waiting')) : null,
-      trailing: IconButton(
-        key: const Key('home.logout'),
-        tooltip: t('home.logout'),
-        style: IconButton.styleFrom(
-          foregroundColor: Colors.white,
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.5), width: 2),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        const LanguageButton(),
+        const SizedBox(width: 4),
+        IconButton(
+          key: const Key('home.logout'),
+          tooltip: t('home.logout'),
+          style: IconButton.styleFrom(
+            foregroundColor: Colors.white,
+            side: BorderSide(color: Colors.white.withValues(alpha: 0.5), width: 2),
+          ),
+          icon: const Icon(Icons.logout),
+          onPressed: s.logout,
         ),
-        icon: const Icon(Icons.logout),
-        onPressed: s.logout,
-      ),
+      ]),
     );
   }
 

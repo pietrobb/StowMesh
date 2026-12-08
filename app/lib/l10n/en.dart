@@ -462,4 +462,6 @@ const Map<String, String> en = {
   'login.pin_clear': 'Clear',
   'connect.or_manual': 'or enter it by hand',
   'connect.scan_btn': 'SCAN QR CODE',
+  'lang.title': 'Language',
+  'lang.device': 'Language of the device',
 };

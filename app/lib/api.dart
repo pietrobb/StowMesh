@@ -51,6 +51,9 @@ class ApiClient {
   Future<Map<String, dynamic>> post(String path, {required String token, Map<String, Object?>? body}) =>
       _send(() => _http.post(uri(path), headers: _headers(token), body: jsonEncode(body ?? const {})));
 
+  Future<Map<String, dynamic>> put(String path, {required String token, Map<String, Object?>? body}) =>
+      _send(() => _http.put(uri(path), headers: _headers(token), body: jsonEncode(body ?? const {})));
+
   Map<String, String> _headers(String token) => {
         'Authorization': 'Bearer $token',
         'Content-Type': 'application/json',

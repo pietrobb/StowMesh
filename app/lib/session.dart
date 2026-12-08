@@ -39,6 +39,8 @@ class User {
   final String displayName;
   final String? lang;
 
+  User withLang(String? l) => User(id, login, displayName, l);
+
   static User fromJson(Map<String, dynamic> j) =>
       User(j['id'] as int? ?? 0, j['login'] as String, (j['display_name'] as String?) ?? j['login'] as String,
           j['lang'] as String?);
@@ -62,10 +64,30 @@ class Session extends ChangeNotifier {
   Set<String> roles = {};
   Set<String> commands = {};
 
+  /// Language chosen on this device before logging in (null = the language of the device system).
+  String? deviceLang;
+
+  /// Language of the app: the person's own (kept on the server, follows them to every device), otherwise the one
+  /// chosen on this device; null = the language of the device system.
+  String? get lang => user?.lang ?? deviceLang;
+
   /// Token of the logged-in person; every work call uses it.
   String get token => _sessionToken!;
 
+  /// Changes the language: for the logged-in person on the server, before logging in on this device.
+  Future<void> setLang(String? code) async {
+    if (stage == Stage.loggedIn && user != null) {
+      final r = await api!.put('/v1/auth/me/lang', token: _sessionToken!, body: {'lang': code});
+      user = user!.withLang(r['lang'] as String?);
+    } else {
+      deviceLang = code;
+      await store.write('lang', code);
+    }
+    notifyListeners();
+  }
+
   Future<void> start() async {
+    deviceLang = await store.read('lang');
     final server = await store.read('server');
     _deviceToken = await store.read('device_token');
     _sessionToken = await store.read('session_token');

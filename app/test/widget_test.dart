@@ -230,4 +230,46 @@ void main() {
     expect(find.byKey(const Key('menu.returns')), findsOneWidget);
     expect(session.stage, Stage.loggedIn);
   });
+
+  testWidgets('language: chosen on the device before logging in, then the person’s own kept on the server',
+      (tester) async {
+    final server = FakeServer()..userLang = null;
+    final session = newSession(server);
+    await session.start();
+    await session.connect('http://10.0.0.5:8080', deviceToken);
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: ScanHub()));
+    await tester.pumpAndSettle();
+    final en = T('en'), sk = T('sk');
+    expect(find.text(en('login.title')), findsWidgets);                  // device language (test: en)
+
+    Future<void> choose(String code) async {
+      await tester.tap(find.byKey(const Key('lang.button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key('lang.$code')));
+      await tester.pumpAndSettle();
+    }
+
+    await choose('sk');
+    expect(find.text(sk('login.title')), findsWidgets);
+    expect(await session.store.read('lang'), 'sk');                        // kept on the device
+    expect(server.calls.where((c) => c.startsWith('PUT')), isEmpty);       // nobody logged in
+
+    await session.login('jano', '1234');                                    // no language of their own yet
+    await tester.pumpAndSettle();
+    expect(find.text(sk('home.hello_short')), findsOneWidget);
+    await choose('en');
+    expect(server.userLang, 'en');                                          // the person's language, on the server
+    expect(find.text(en('home.hello_short')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('home.logout')));
+    await tester.pumpAndSettle();
+    expect(find.text(sk('login.title')), findsWidgets);                   // the device keeps its own
+    await session.login('jano', '1234');
+    await tester.pumpAndSettle();
+    expect(find.text(en('home.hello_short')), findsOneWidget);           // follows the person
+
+    await choose('device');                                                 // back to the language of the device
+    expect(server.userLang, isNull);
+    expect(find.text(sk('home.hello_short')), findsOneWidget);
+  });
 }

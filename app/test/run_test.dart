@@ -57,7 +57,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('B-05-01'), findsWidgets);
 
-    await tester.pageBack();                                                  // back to the run in the middle
+    await tester.tap(find.byType(BackButton));   // pageBack() looks for the English tooltip                                                  // back to the run in the middle
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('run.stop.7')), findsNothing);
     expect(find.text('1 zastávka'), findsOneWidget);
@@ -152,7 +152,7 @@ void main() {
     expect(find.text('Vozík odložený na mieste spojenia'), findsOneWidget);   // back on My run
     expect(find.text('Nemáš žiadnu jazdu'), findsOneWidget);
 
-    await tester.pageBack();                                                  // home: the merge place waits
+    await tester.tap(find.byType(BackButton));   // pageBack() looks for the English tooltip                                                  // home: the merge place waits
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('menu.merge.badge')), findsOneWidget);
     await tester.tap(find.byKey(const Key('menu.merge')));

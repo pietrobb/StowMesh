@@ -104,7 +104,7 @@ void main() {
     await tap(tester, 'recv.cancel');
     expect(prompt(tester), 'Naskenuj artikel z príjemky');
 
-    await tester.pageBack();
+    await tester.tap(find.byType(BackButton));   // pageBack() looks for the English tooltip
     await tester.pumpAndSettle();
     await tap(tester, 'recv.order.7');
     expect(prompt(tester), 'Naskenuj artikel z príjemky');                 // no need to scan the ramp again
