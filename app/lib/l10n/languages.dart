@@ -1,4 +1,8 @@
+import 'cs.dart';
+import 'de.dart';
 import 'en.dart';
+import 'es.dart';
+import 'fr.dart';
 import 'plural.dart';
 import 'sk.dart';
 
@@ -25,5 +29,9 @@ class Language {
 /// Every language of the app, in the order of the language menu. English is the reference and the fallback.
 const languages = <Language>[
   Language('en', 'English', oneOther, en),
+  Language('cs', 'Čeština', czechSlovak, cs),
+  Language('de', 'Deutsch', oneOther, de),
+  Language('es', 'Español', oneOther, es),
+  Language('fr', 'Français', zeroOneOther, fr),
   Language('sk', 'Slovenčina', czechSlovak, sk),
 ];
