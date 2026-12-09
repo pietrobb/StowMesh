@@ -130,20 +130,24 @@ def test_other_erp_is_isolated(world, erp):
 def test_two_adapters_never_get_the_same_message(world, erp):
     w = world
     all_ids = put(w, erp, *[("pick.confirmed", 100 + k) for k in range(40)])
-    got, gate = [[], []], threading.Barrier(2)
+    got, gate, errors = [[], []], threading.Barrier(2), []
 
     def adapter(k):
         gate.wait()
-        while True:
-            r = outbox.fetch(w.db, erp, limit=3)
-            if not r["messages"]:
-                return
-            got[k] += ids(r)
+        try:
+            while True:
+                r = outbox.fetch(w.db, erp, limit=3)
+                if not r["messages"]:
+                    return
+                got[k] += ids(r)
+        except Exception as e:        # chyba vo vlákne by inak bola iba varovanie a test by prešiel
+            errors.append(repr(e))
 
     threads = [threading.Thread(target=adapter, args=(k,)) for k in (0, 1)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
+    assert errors == []
     assert not set(got[0]) & set(got[1])
     assert sorted(got[0] + got[1]) == all_ids

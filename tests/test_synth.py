@@ -120,8 +120,17 @@ def _history_places(db, wh):
             "AND le.effective_kind = 'cart'"))
         _, by_order, _ = picksim.day_tasks(c, wh, day)
         tasks = [t for ts in by_order.values() for t in ts]
-        sim = picksim.simulate_day(c, wh, day)
-        one = picksim.simulate_day(c, wh, day, rules=[{"name": "One by one", "pick": "discrete"}])
+        # created_at výdajok je skutočný čas behu testu (DB now()); s hodinovým uvoľňovaním by výdajky vytvorené
+        # pred a po celej hodine padli do dvoch uvoľnení a PG a MSSQL by dali iný počet jázd — preto všetko naraz
+        sim = picksim.simulate_day(c, wh, day, release_every_min=0)
+        one = picksim.simulate_day(c, wh, day, rules=[{"name": "One by one", "pick": "discrete"}], release_every_min=0)
+        # regresia: výsledok nezávisí od času vytvorenia (polovica výdajok o 61 min neskôr; bez commitu)
+        c.execute("UPDATE stowmesh.outbound_order SET created_at = " +
+                  ("created_at + interval '61 minutes'" if c.dialect == "postgresql"
+                   else "DATEADD(minute, 61, created_at)") + " WHERE id / 2 * 2 = id")
+        moved = picksim.simulate_day(c, wh, day, release_every_min=0)
+        assert {k: moved[k] for k in ("runs", "meters", "work_s")} == {k: sim[k] for k in ("runs", "meters", "work_s")}
+        c.rollback()
         a = picksim.datetime.combine(day, picksim.time(0), picksim._tz(c, wh))
         stops = calibrate._stops(c, wh, a, a + timedelta(days=1))
     return {"carted": len(carted), "carted_in_day": sum(1 for t in tasks if t["task_id"] in carted),

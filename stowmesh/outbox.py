@@ -48,15 +48,18 @@ def fetch(db, erp_system_id, *, limit=50, types=None, lease=LEASE):
                         f"WITH (UPDLOCK, ROWLOCK, READPAST) WHERE {where} ORDER BY m.id", p)
         dead = [r.id for r in due if r.attempts >= MAX_ATTEMPTS]
         give = [r.id for r in due if r.attempts < MAX_ATTEMPTS]
+        # SQL Server: UPDATE môže prechádzať aj riadky druhého adaptéra a čakať na ich zámok — dva súbežné fetch
+        # potom skončia deadlockom 1205; READPAST ich preskočí (vlastné zamknuté riadky nepreskočí)
+        mine = "" if c.dialect == PG else " WITH (ROWLOCK, READPAST)"
         if dead:
             q = {}
-            c.execute(f"UPDATE {S}.outbox_message SET status = 'dead', last_error = %(err)s "
+            c.execute(f"UPDATE {S}.outbox_message{mine} SET status = 'dead', last_error = %(err)s "
                       f"WHERE id IN ({in_list('d', dead, q)})", {**q, "err": f"Nepotvrdené po {MAX_ATTEMPTS} pokusoch"})
         rows = []
         if give:
             q = {"sec": int(lease), "tok": uuid.uuid4().hex}
             ids = in_list("g", give, q)
-            c.execute(f"UPDATE {S}.outbox_message SET status = 'sent', attempts = attempts + 1, lease_token = %(tok)s, "
+            c.execute(f"UPDATE {S}.outbox_message{mine} SET status = 'sent', attempts = attempts + 1, lease_token = %(tok)s, "
                       f"handed_at = COALESCE(handed_at, {now}), next_attempt_at = {LATER[c.dialect]} WHERE id IN ({ids})", q)
             rows = c.all(f"SELECT id, message_type, aggregate_kind, aggregate_id, seq, payload, attempts, created_at, "
                          f"idempotency_key, lease_token FROM {S}.outbox_message WHERE id IN ({ids}) ORDER BY id", q)
