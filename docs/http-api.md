@@ -80,6 +80,10 @@ Commands by area (the generated description has the fields and roles of each):
 | Waves and runs | `set_pick_rules`, `upsert_wave_template`, `set_carrier_departures`, `upsert_cart_type`, `set_work_scope`, `create_wave`, `release_wave`, `unrelease_wave`, `cancel_wave`, `wave_tick`, `take_next_run`, `start_run`, `leave_run`, `assign_run` |
 | Spatial model | `upsert_travel_mode`, `import_space_model`, `generate_layout`, `derive_walk_seq` |
 
+`ship_order` and `ship_shipment` take optional parcel tracking numbers as `"tracking": {"<parcel_id>": "<number>"}`:
+the key is the parcel id written as a positive whole number (no sign, spaces or leading zeros), the number has
+1–64 printable characters. A parcel of another order is 409, a bad shape 422 (`invalid_value`).
+
 ## 4. Reads
 
 All reads are `GET`, need a session (or service) token and never lock anything. Lists are paged with `after_id` /
@@ -123,7 +127,8 @@ for machines (the app shows its own text by code), the message for people.
 | 403 | role or token does not allow it (`forbidden`, `login_required`, `erp_adapter` …) |
 | 404 | `not_found` |
 | 409 | the warehouse state does not allow it: document state, conflict, not enough stock, `step_conflict` … |
-| 422 | invalid input: `invalid_request` (with `fields`), `bad_qty`, `invalid_value` (refused by a database constraint) … |
+| 413 | `too_large` — the body is over 16 MB; a body over 64 KB also needs a signed-in user or an ERP token (otherwise 401/403) |
+| 422 | invalid input: `invalid_request` (with `fields`; also a body that is not JSON in UTF-8), `bad_qty`, `invalid_value` (refused by a database constraint, a NUL or lone surrogate, JSON nested deeper than 64 levels) … |
 | 429 | `pin_locked`, `device_locked` |
 | 503 | `overloaded` — the connection pool is full; retry after `Retry-After` |
 | 500 | `internal` — no details; logged with a stack trace |

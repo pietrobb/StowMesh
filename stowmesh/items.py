@@ -67,7 +67,7 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
                        {"e": erp_system_id, "c": code})
     if item_id is None:
         raise DomainError("not_found", f"Artikel s kódom {code} v sklade nie je — najprv kmeňové dáta artikla")
-    given = sorted({str(b).strip() for b in barcodes or () if str(b).strip()})
+    given = sorted({str(b).strip() for b in barcodes or ()})
     wanted = [b for b in given if _barcode_ok(b)]
     if not wanted:
         raise DomainError("bad_payload", "Čiarový kód musí mať 4 až 64 tlačiteľných znakov a nesmie mať tvar nálepky")
@@ -96,7 +96,7 @@ def set_barcodes(c, item_id, barcodes):
     jeden z poslaných kódov, kódy artikla ostanú bez zmeny (Y5). Vráti vynechané kódy."""
     if isinstance(barcodes, (str, bytes)) or not hasattr(barcodes, "__iter__"):
         raise DomainError("bad_payload", "Čiarové kódy sú zoznam")
-    given = sorted({str(b).strip() for b in barcodes if str(b).strip()})
+    given = sorted({str(b).strip() for b in barcodes})    # Q5: prázdny text je zlý kód, nie „bez kódov“
     wanted = [b for b in given if _barcode_ok(b)]
     if given and not wanted:              # Y5: zoznam iba zo zlých kódov je chyba zdroja, nie „zmaž všetky“
         return given

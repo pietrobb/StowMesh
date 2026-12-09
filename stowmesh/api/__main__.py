@@ -40,8 +40,10 @@ def main():
     s.add_argument("--port", type=int, default=8080)
     s.add_argument("--docs", action="store_true", help="zapne /docs, /redoc a /openapi.json (nie na internete)")
     s.add_argument("--no-docs", action="store_true", help=argparse.SUPPRESS)   # predvolené; staré jednotky služby
-    s.add_argument("--tick-seconds", type=int, default=int(os.environ.get("STOWMESH_TICK_SECONDS", 60)),
-                   help="interval plánovača v procese API (wave_tick pre každý sklad); 0 = vypnutý (60)")
+    # Q7: premennú prostredia číta až create_app (zlá hodnota nezhodí iné podpríkazy a hranice sú na jednom mieste)
+    s.add_argument("--tick-seconds", type=float, default=None,
+                   help="interval plánovača v procese API (wave_tick pre každý sklad); 0 = vypnutý "
+                        "(inak STOWMESH_TICK_SECONDS, inak 60)")
     d = sub.add_parser("device")
     d.add_argument("code")
     d.add_argument("--kind", default="scanner", choices=("scanner", "printer", "pc", "scale"))
@@ -63,7 +65,10 @@ def main():
             import uvicorn
             from .app import create_app
             logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-            uvicorn.run(create_app(db, docs=a.docs, tick_seconds=a.tick_seconds), host=a.host, port=a.port)
+            tick = a.tick_seconds
+            if tick is None and "STOWMESH_TICK_SECONDS" not in os.environ:
+                tick = 60                                  # serve: plánovač predvolene beží (create_app: vypnutý)
+            uvicorn.run(create_app(db, docs=a.docs, tick_seconds=tick), host=a.host, port=a.port)
         elif a.cmd == "device":
             auth.register_device(db, a.code, a.kind)
             token = auth.issue_token(db, a.code)

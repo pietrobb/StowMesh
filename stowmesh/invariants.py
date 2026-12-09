@@ -88,12 +88,13 @@ SELECT s.id FROM {S}.stock s JOIN {S}.location l ON l.id = s.location_id
     "10_lot_confirmed_part": f"""
 SELECT lt.id FROM {S}.lot lt JOIN {S}.receipt_part p ON p.id = lt.receipt_part_id
  WHERE lt.erp_confirmed_at IS NOT NULL AND p.status <> 'confirmed'""",
-    # Z15: stav riadku výdajky zodpovedá množstvám
+    # Z15: stav riadku výdajky zodpovedá množstvám. Q2: výdajka cancel_pending má rezervácie uvoľnené a riadky
+    # čakajú na zrušenie (keď sa tovar z balíkov vráti) — tie sa nekontrolujú.
     "12_line_status_qty": f"""
-SELECT l.id FROM {S}.outbound_line l
- WHERE (l.status = 'picked' AND (l.qty_picked + l.qty_short <> l.qty_ordered OR l.qty_allocated <> 0 OR l.qty_short <> 0))
+SELECT l.id FROM {S}.outbound_line l JOIN {S}.outbound_order o ON o.id = l.order_id
+ WHERE o.status <> 'cancel_pending' AND ((l.status = 'picked' AND (l.qty_picked + l.qty_short <> l.qty_ordered OR l.qty_allocated <> 0 OR l.qty_short <> 0))
     OR (l.status = 'allocated' AND l.qty_allocated + l.qty_picked + l.qty_short <> l.qty_ordered)
-    OR (l.status = 'open' AND (l.qty_allocated <> 0 OR l.qty_picked <> 0))""",
+    OR (l.status = 'open' AND (l.qty_allocated <> 0 OR l.qty_picked <> 0)))""",
     # K9: výdajka vo vychystávaní má ešte niečo otvorené (inak mala prejsť do picked)
     "12_order_stuck_picking": f"""
 SELECT o.id FROM {S}.outbound_order o
@@ -151,6 +152,7 @@ SELECT i.id FROM {S}.stock_issue i
     # (minimálna trvanlivosť je nastavenie skladu), ani miesta s otvoreným odpisom alebo „Nenašiel som“.
     # Y14: zásoba uvoľnená uzavretím kontroly „Nenašiel som“ čaká 30 min od uzavretia. Lokácia znova aktivovaná
     # mimo domény (nemá čas zmeny) sa môže ohlásiť skôr — do najbližšieho ticku plánovača.
+    # Q1: artikel s otvorenou požiadavkou na preplánovanie čaká na ňu (visiacu požiadavku hlási 12_replan_stale).
     "12_short_refill_stale": {d: f"""
 SELECT DISTINCT o.id FROM {S}.outbound_order o
   JOIN {S}.outbound_line l ON l.order_id = o.id AND l.status IN ('open', 'short')
@@ -165,8 +167,8 @@ SELECT DISTINCT o.id FROM {S}.outbound_order o
                      AND sc.item_id = st.item_id AND sc.status = 'open' AND sc.reason = 'not_found')
    AND NOT EXISTS (SELECT 1 FROM {S}.stock_check sc WHERE sc.location_id = le.effective_id
                      AND sc.item_id = st.item_id AND sc.closed_at >= {limit})
-   AND NOT EXISTS (SELECT 1 FROM {S}.replan_request r WHERE r.status = 'open' AND r.writeoff_qty > 0
-                     AND r.location_id = st.location_id AND r.item_id = st.item_id)"""
+   AND NOT EXISTS (SELECT 1 FROM {S}.replan_request r WHERE r.status = 'open' AND r.warehouse_id = o.warehouse_id
+                     AND r.item_id = st.item_id)"""
         for d, limit in (("postgresql", "now() - interval '30 minutes'"),
                          ("mssql", "DATEADD(minute, -30, SYSDATETIMEOFFSET())"))},
     # Z39: otvorená rezervácia patrí živej úlohe svojho riadka; živá úloha má otvorenú rezerváciu

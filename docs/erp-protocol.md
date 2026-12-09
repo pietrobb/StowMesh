@@ -35,7 +35,7 @@ The message is stored and processed at once; the answer carries the result. The 
 
 | `doc_kind` / `action` | Payload | Effect |
 |---|---|---|
-| `item` / `upsert` | `sku`, `name`, `uom`, `weight_kg`, `volume_l`, `barcodes`, `tag_tracked`, `is_active`, `fragile`; `erp_doc_id` = item code in the ERP | creates or updates the item; lines waiting in `error` for this code are mapped; a barcode outside 4–64 printable characters is skipped and listed in the result as `skipped_barcodes` (the item is still applied) |
+| `item` / `upsert` | `sku`, `name`, `uom`, `weight_kg`, `volume_l`, `barcodes`, `tag_tracked`, `is_active`, `fragile`; `erp_doc_id` = item code in the ERP | creates or updates the item; lines waiting in `error` for this code are mapped; `barcodes` is the full list: codes missing from it are removed, `[]` removes all; a barcode outside 4–64 printable characters (an empty or blank string too) or in the shape of a tag code is skipped and listed in the result as `skipped_barcodes` (the item is still applied); a list of only skipped codes leaves the item's barcodes unchanged |
 | `inbound_order` / `upsert` | `warehouse_code` or `warehouse_id`, `erp_doc_no`, `kind` (`purchase`, `customer_return`, `transfer`), `lines`, `hold_on_receipt` | creates an expected receipt |
 | `outbound_order` / `upsert` | `warehouse_code`, `erp_doc_no`, `kind`, `priority`, `lines`, `customer_ref`, `ship_to`, `carrier_code`, `channel`, `due_at` (ISO 8601 with time zone), `attrs` | creates an order, or applies a new version of an existing one |
 | `outbound_order` / `cancel` | `reason` | cancels the order (see 5) |

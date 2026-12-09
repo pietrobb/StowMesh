@@ -18,13 +18,16 @@ from . import auth, commands, documents, erp, errors, history, loans, reads, wav
 log = logging.getLogger("stowmesh.api")
 
 
-def _env_number(name, value, default, kind=float, upper=None):
+def _env_number(name, value, default, kind=float, upper=None, least=0, zero=True):
     """Hodnota parametra, inak premennej prostredia (Y10: aj pri inom spúšťači ASGI než serve), inak default.
-    Nekonečno, záporná hodnota alebo nad upper = chyba pri štarte, nie tiché zlyhanie neskôr."""
+    Nekonečno, záporná hodnota, nad upper alebo (Q7) kladná pod least, prípadne 0 pri zero=False = chyba pri štarte,
+    nie tiché zlyhanie neskôr."""
     if value is None:
         value = kind(os.environ.get(name, default))
-    if not math.isfinite(value) or value < 0 or (upper is not None and value > upper):
-        raise ValueError(f"{name} = {value}: povolené je 0 až {upper if upper is not None else 'konečné číslo'}")
+    if (not math.isfinite(value) or value < 0 or (upper is not None and value > upper)
+            or (value == 0 and not zero) or 0 < value < least):
+        allowed = f"{'0 alebo ' if zero and least else ''}{least or 0} až {upper}"
+        raise ValueError(f"{name} = {value}: povolené je {allowed}")
     return value
 
 
@@ -35,9 +38,10 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
     s varovaním v logu. Parameter None = premenná prostredia STOWMESH_SESSION_HOURS (24), STOWMESH_IDLE_MINUTES
     (30), STOWMESH_TICK_SECONDS (0) (U14, Y10: aj pri inom spúšťači ASGI než serve)."""
     off = {} if docs else dict(docs_url=None, redoc_url=None, openapi_url=None)
-    session_hours = _env_number("STOWMESH_SESSION_HOURS", session_hours, 24, upper=24 * 366)
+    # Q7: relácia aspoň 1 min (kratšia by vypršala hneď po prihlásení), plánovač 0 (vypnutý) alebo aspoň 1 s
+    session_hours = _env_number("STOWMESH_SESSION_HOURS", session_hours, 24, upper=24 * 366, least=1 / 60, zero=False)
     idle_minutes = _env_number("STOWMESH_IDLE_MINUTES", idle_minutes, 30, kind=int, upper=60 * 24 * 366)
-    tick_seconds = _env_number("STOWMESH_TICK_SECONDS", tick_seconds, 0, upper=86400)
+    tick_seconds = _env_number("STOWMESH_TICK_SECONDS", tick_seconds, 0, upper=86400, least=1)
 
     @asynccontextmanager
     async def lifespan(app):

@@ -3,6 +3,7 @@ zrušenie výdajky a vrátenie tovaru z balíka na lokáciu.
 
 Poradie zámkov ako všade (core): výdajka -> riadky -> rezervácie -> zásoba na lokácii -> zásoba v balíku -> balík.
 """
+import re
 from decimal import Decimal
 
 from . import runs, shipments
@@ -16,21 +17,33 @@ PARCEL_WORK = ("released", "picking", "picked")     # balíky sa menia, kým vý
 TRACKING_MAX = 64                                   # parcel.tracking_no
 
 
+_PARCEL_KEY = re.compile(r"[1-9][0-9]{0,18}")
+
+
 def tracking_numbers(tracking):
-    """tracking = {parcel_id: číslo zásielky} (z JSON aj s kľúčom ako textom). Y2: zlý tvar je invalid_value (422)."""
+    """tracking = {parcel_id: číslo zásielky} (z JSON aj s kľúčom ako textom). Y2: zlý tvar je invalid_value (422).
+    Q4: kľúč je kladné celé číslo bez znamienka, medzier a núl na začiatku (inak by "05" a "5" boli potichu ten istý
+    balík a "1_0" balík 10); dva kľúče toho istého balíka sú chyba. Číslo zásielky má iba tlačiteľné znaky v BMP
+    (ide do dokladov prepravcu)."""
     if tracking is None:
         return {}
     if not isinstance(tracking, dict):
         raise DomainError("invalid_value", "Čísla zásielok sa posielajú ako {balík: číslo}")
     out = {}
     for k, v in tracking.items():
-        try:
+        if isinstance(k, int) and not isinstance(k, bool) and 0 < k < 10 ** 19:
+            pid = k
+        elif isinstance(k, str) and _PARCEL_KEY.fullmatch(k):
             pid = int(k)
-        except (TypeError, ValueError):
-            raise DomainError("invalid_value", f"Balík {k!r} nie je číslo") from None
+        else:
+            raise DomainError("invalid_value", f"Balík {k!r} nie je kladné celé číslo")
+        if pid in out:
+            raise DomainError("invalid_value", f"Balík {pid} je v číslach zásielok dvakrát")
         no = v.strip() if isinstance(v, str) else ""
         if not 1 <= len(no) <= TRACKING_MAX:
             raise DomainError("invalid_value", f"Číslo zásielky balíka {pid} má 1–{TRACKING_MAX} znakov")
+        if not no.isprintable() or any(ord(ch) > 0xFFFF for ch in no):
+            raise DomainError("invalid_value", f"Číslo zásielky balíka {pid} má netlačiteľný znak")
         out[pid] = no
     return out
 
@@ -258,8 +271,13 @@ def cancel_order(c, ctx, *, order_id, reason, erp_version=None):
     left = _goods_in_parcels(c, order.id)
     status = _finish_cancel(c, ctx, order, reason) if left == 0 else order.status
     runs.order_moved(c, order)
+    # Q3: uvoľnený tovar sa hneď ponúkne výdajkám short v poradí priority (inak by ho do ticku plánovača vzal
+    # ktokoľvek — nová verzia, ručné allocate)
+    from .outbound import refill_short
+    items = sorted({a.item_id for a in allocs if a.outbound_line_id in freed})
+    refilled = refill_short(c, ctx, order.warehouse_id, items) if items else []
     return {"order_id": order.id, "status": status, "released": sum(freed.values(), Decimal(0)),
-            "in_parcels": left}
+            "in_parcels": left, "refilled": refilled}
 
 
 def unpick(c, ctx, *, parcel_id, item_id, qty, location_id, order_id=None, entry_method="scan"):

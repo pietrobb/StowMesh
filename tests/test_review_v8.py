@@ -279,16 +279,16 @@ def test_Y8_overloaded_token_check_is_503(world, api, monkeypatch):
 
 
 def test_Y7_body_check_off_event_loop(monkeypatch):
-    """Kontrola tela s escape sekvenciou beží vo vlákne (run_in_threadpool), nie v slučke udalostí."""
+    """Kontrola tela s escape sekvenciou beží vo vlákne (Q8: s vlastným limitom vlákien), nie v slučke udalostí."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     import stowmesh.api.errors as errors
-    seen, real = [], errors.run_in_threadpool
+    seen, real = [], errors._off_loop
 
     async def spy(fn, *args):
         seen.append(fn.__name__)
         return await real(fn, *args)
-    monkeypatch.setattr(errors, "run_in_threadpool", spy)
+    monkeypatch.setattr(errors, "_off_loop", spy)
     app = FastAPI()
     app.add_middleware(errors.InputGuard)
 

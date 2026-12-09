@@ -85,7 +85,9 @@ Each process: trigger → steps → result → rules.
 - **Unverified stock is not allocated:** an item a picker reported as "not found" (3.4) is not allocated until
   someone recounts it. An item that a count merely left uncounted is still allocated; if pickers then do not find
   it, that is a signal (3.10).
-- Missing goods: the line waits for goods with the missing quantity; allocation is repeated when goods arrive.
+- Missing goods: the line waits for goods with the missing quantity; allocation is repeated when goods arrive or
+  when a cancelled order releases them, in order of priority, due time and age. An item with an open replan request
+  waits for that request first — a released order that lost its allocation comes before orders not yet released.
 - Every allocation has an age and a holder; cancelling the order in the ERP releases allocations at once.
 - Free quantity is **never copied** to the item or location card.
 

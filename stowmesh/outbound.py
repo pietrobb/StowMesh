@@ -283,7 +283,9 @@ def refill_short(c, ctx, wh, item_ids):
 
 
 def refill_candidates(c, wh, item_ids):
-    """Výdajky short, ktorým chýba niektorý z artiklov (riadok short, alebo open po príchode artikla z ERP), v poradí priorita, termín, vznik: [(order_id, {item_id})]."""
+    """Výdajky short, ktorým chýba niektorý z artiklov (riadok short, alebo open po príchode artikla z ERP), v poradí priorita, termín, vznik: [(order_id, {item_id})].
+    Q1: artikel s otvorenou požiadavkou na preplánovanie v sklade čaká — uvoľnená výdajka, ktorej rezervácia
+    stratila krytie, má prednosť pred dorezervovaním neuvoľnených výdajok (dorezervuje ich plánovač po nej)."""
     items = sorted(set(item_ids))
     out = {}
     for k in range(0, len(items), 1000):                 # SQL Server: najviac 2 100 parametrov v príkaze
@@ -291,7 +293,9 @@ def refill_candidates(c, wh, item_ids):
         for r in c.all(f"SELECT o.id, o.priority, o.due_at, l.item_id FROM {S}.outbound_order o "
                        f"JOIN {S}.outbound_line l ON l.order_id = o.id WHERE o.warehouse_id = %(wh)s "
                        f"AND o.status = 'short' AND l.status IN ('open', 'short') "
-                       f"AND l.item_id IN ({in_list('i', items[k:k + 1000], p)})", p):
+                       f"AND l.item_id IN ({in_list('i', items[k:k + 1000], p)}) "
+                       f"AND NOT EXISTS (SELECT 1 FROM {S}.replan_request r WHERE r.warehouse_id = o.warehouse_id "
+                       f"AND r.item_id = l.item_id AND r.status = 'open')", p):
             out.setdefault((-r.priority, r.due_at is None, r.due_at or 0, r.id), set()).add(r.item_id)
     return [(key[3], its) for key, its in sorted(out.items())]
 

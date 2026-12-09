@@ -199,8 +199,8 @@ def test_M1_api_process_runs_scheduler(world):
     with TestClient(create_app(w.db)):
         time.sleep(0.5)
     assert _status(w, "replan_request", rid) == "open"
-    with TestClient(create_app(w.db, tick_seconds=0.2)):
-        for _ in range(100):
+    with TestClient(create_app(w.db, tick_seconds=1)):       # Q7: najkratší interval je 1 s
+        for _ in range(150):
             if _status(w, "replan_request", rid) == "done":
                 break
             time.sleep(0.1)
@@ -742,7 +742,7 @@ def test_M12_bad_input_is_422_not_500(world, api):
     assert r.status_code == 422
     with pytest.raises(DomainError) as e:
         _erp(w)("item", "upsert", "V6M12", 1, {"sku": "V6M12", "name": "a\x00b"})
-    assert e.value.code == "bad_payload"
+    assert e.value.code == "invalid_value"                      # Q6: ako cez HTTP
     for bad in ("nan", "inf", "-inf"):
         r = api.client.get(f"/v1/signals/scores?warehouse_id={w.wh}&min_score={bad}", headers=_bearer(office))
         assert r.status_code == 422, (bad, r.text)

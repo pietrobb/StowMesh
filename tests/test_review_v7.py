@@ -103,8 +103,9 @@ def test_U1_one_order_failure_does_not_block_others(world, monkeypatch):
     _clean(w)
 
 
-def test_U1_freed_by_cancel_is_swept(world):
-    """Zásobu uvoľnenú stornom inej výdajky dostane výdajka short pri najbližšom ticku plánovača."""
+def test_U1_freed_by_cancel_is_swept(world, monkeypatch):
+    """Zásobu uvoľnenú stornom inej výdajky dostane výdajka short pri najbližšom ticku plánovača (Q3: storno
+    dorezervuje hneď po kroku — tu sa to dorezervovanie stratí)."""
     w = world
     iid = _item(w, "V7V1C")
     L = _loc(w, "V7V1C-01", 10)
@@ -112,7 +113,10 @@ def test_U1_freed_by_cancel_is_swept(world):
     o1, _, _ = _order(w, [("1", "V7V1C", 2)], release=False)
     o2, _, _ = _order(w, [("1", "V7V1C", 2)], release=False)
     assert (_status(w, "outbound_order", o1), _status(w, "outbound_order", o2)) == ("allocated", "short")
+    _boom_for(monkeypatch, {o2})
     w.do("cancel_order", order_id=o1, reason="storno")
+    monkeypatch.undo()
+    assert _status(w, "outbound_order", o2) == "short"
     t = w.do("wave_tick", ctx=w.clerk_ctx, warehouse_id=w.wh)
     assert t["refilled"] == [{"order_id": o2, "status": "allocated"}]
     assert w.stock(L, iid) == (Decimal(2), Decimal(2))
@@ -211,7 +215,7 @@ def test_U3_lone_surrogate_is_422(world, api):
     assert not _q(w, f"SELECT id FROM {S}.inbox_message WHERE erp_doc_id = 'V7U3'")
     with pytest.raises(DomainError) as e:                       # adaptér volajúci doménu priamo
         _erp(w)("item", "upsert", "V7U3", 1, {"sku": "V7U3", "name": LONE})
-    assert e.value.code == "bad_payload"
+    assert e.value.code == "invalid_value"                      # Q6: ako cez HTTP
     r = api.cmd("upsert_issue_reason", office, code="V7U3", name="cesta C:\\u0000\\x")
     assert r.status_code == 200, r.text
     r = api.client.get("/v1/stock?sku=a%ED%A0%BDb", headers=_bearer(office))     # neplatné UTF-8 v dotaze

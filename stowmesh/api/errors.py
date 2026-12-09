@@ -9,13 +9,15 @@ import json
 import logging
 import re
 
+import anyio
+import anyio.to_thread
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from ..core import DomainError, bad_text
+from ..core import MAX_DEPTH, DomainError, bad_text
 from ..db import DatabaseError, Overloaded, is_data_error
 
 log = logging.getLogger("stowmesh.api")
@@ -78,22 +80,27 @@ class InputGuard:
                 return await self._reject(scope, receive, send, 413, "too_large", f"Telo požiadavky má viac ako {self.max_body} B")
             if size > OPEN_BODY and not verified:
                 try:
-                    ok = await run_in_threadpool(_token_ok, scope)
+                    who = await run_in_threadpool(_token_ok, scope)
                 except Overloaded:                     # Y8: ako v koncových bodoch — 503 s Retry-After, nie 500
                     log.warning("preťažené: %s %s", scope.get("method"), scope.get("path"))
                     return await self._reject(scope, receive, send, 503, "overloaded",
                                               "Server je preťažený, skúste znova o chvíľu", {"Retry-After": "1"})
-                if not ok:
+                if not who:
                     return await self._reject(scope, receive, send, 401, "invalid_token",
                                               "Neplatný alebo expirovaný token")
+                if who == "device":                    # Q8: veľké telo iba s prihláseným používateľom alebo ERP
+                    return await self._reject(scope, receive, send, 403, "login_required",
+                                              "Najprv sa prihláste (PIN)")
                 verified = True
             if not m.get("more_body"):
                 break
         body = b"".join(m.get("body", b"") for m in messages if m["type"] == "http.request")
         if b"\x00" in body:
             return await self._reject(scope, receive, send, 422, "invalid_value", "Požiadavka obsahuje znak NUL")
-        if _ESCAPE.search(body):                       # U3: \u0000 alebo \uD800–\uDFFF v JSON — overí sa text
-            problem = await run_in_threadpool(_body_problem, body)    # Y7: veľké telo neblokuje slučku udalostí
+        # U3: \u0000 alebo \uD800–\uDFFF v JSON — overí sa text. Q8: rýchla predkontrola (regulárny výraz
+        # s alternatívou \xed nepoužije rýchle hľadanie)
+        if (b"\\u" in body or b"\xed" in body) and _ESCAPE.search(body):
+            problem = await _off_loop(_body_problem, body)    # Y7: veľké telo neblokuje slučku udalostí
             if problem:
                 return await self._reject(scope, receive, send, 422, "invalid_value", problem)
 
@@ -106,17 +113,27 @@ class InputGuard:
         await JSONResponse(_body(code, message), status_code=status, headers=headers)(scope, receive, send)
 
 
+_BODY_CHECKS = anyio.CapacityLimiter(2)   # Q8: kontrola tela nezaberie vlákna synchrónnym koncovým bodom
+
+
+async def _off_loop(fn, *args):
+    return await anyio.to_thread.run_sync(fn, *args, limiter=_BODY_CHECKS)
+
+
 def _body_problem(body):
+    """Chyba textu v tele. Q6: hĺbka sa počíta od koreňa tela — o úroveň voľnejšie ako doména a inbox, ktoré ju
+    počítajú od argumentov príkazu a od payload (rovnaký vstup = rovnaká odpoveď s escape aj bez neho)."""
     try:
-        return bad_text(json.loads(body))
+        return bad_text(json.loads(body), MAX_DEPTH + 1)
     except ValueError:                                 # nie je JSON: odpovie koncový bod
         return None
     except RecursionError:
-        return "JSON je príliš hlboko vnorený"
+        return f"Údaje sú vnorené hlbšie ako {MAX_DEPTH} úrovní"
 
 
 def _token_ok(scope):
-    """Platný token v hlavičke Authorization (bez posunutia relácie — to urobí koncový bod)."""
+    """Token v hlavičke Authorization (bez posunutia relácie — to urobí koncový bod): None = neplatný,
+    "device" = token zariadenia bez prihlásenia, inak True."""
     from .auth import authenticate
     state = getattr(scope.get("app"), "state", None)
     db = getattr(state, "db", None)
@@ -124,7 +141,12 @@ def _token_ok(scope):
         return True                                    # aplikácia bez databázy (nemá čo chrániť)
     head = dict(scope.get("headers") or ()).get(b"authorization", b"").decode("latin-1")
     scheme, _, token = head.partition(" ")
-    return scheme.lower() == "bearer" and bool(token.strip()) and authenticate(db, token.strip()) is not None
+    if scheme.lower() != "bearer" or not token.strip():
+        return None
+    who = authenticate(db, token.strip())
+    if who is None:
+        return None
+    return True if who.user_id is not None or who.erp_system_id is not None else "device"
 
 
 def install(app: FastAPI):
@@ -167,6 +189,10 @@ def install(app: FastAPI):
         # U17: aj chyby rámca (neznáma cesta, zlá metóda, nečitateľné telo — napr. hlboko vnorený JSON) vo formáte API
         if e.status_code == 404:
             return JSONResponse(_body("not_found", "Neznáma cesta"), status_code=404)
+        if e.status_code == 400:   # Q6: telo sa nedá rozparsovať (nie UTF-8, extrémne vnorenie) = chybné zadanie
+            log.info("nečitateľné telo %s %s: %s", request.method, request.url.path, e.detail)
+            return JSONResponse(_body("invalid_request", "Telo požiadavky sa nedá prečítať: musí byť JSON v UTF-8 "
+                                                         f"vnorený najviac {MAX_DEPTH} úrovní"), status_code=422)
         return JSONResponse(_body("invalid_request", str(e.detail)), status_code=e.status_code,
                             headers=getattr(e, "headers", None))
 
