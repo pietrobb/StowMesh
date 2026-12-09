@@ -209,6 +209,7 @@ const Map<String, String> nl = {
   'common.cancel': 'Annuleren',
   'common.ok': 'OK',
   'err.network': 'Server niet bereikbaar. Controleer de wifi en het serveradres.',
+  'err.insecure_http': 'Deze app mag geen onversleutelde verbinding (http) gebruiken. Voer het serveradres met https in.',
   'err.bad_login': 'Verkeerde naam of PIN',
   'err.invalid_token': 'Het apparaattoken is ongeldig',
   'err.expired': 'De goederen hier zijn over de THT – niet nemen, de order krijgt een andere partij',

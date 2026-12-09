@@ -209,6 +209,7 @@ const Map<String, String> pt = {
   'common.cancel': 'Cancelar',
   'common.ok': 'OK',
   'err.network': 'Servidor inacessível. Verificar o Wi-Fi e o endereço do servidor.',
+  'err.insecure_http': 'Esta aplicação não pode usar uma ligação não cifrada (http). Introduza o endereço do servidor com https.',
   'err.bad_login': 'Nome ou PIN errado',
   'err.invalid_token': 'O token do dispositivo não é válido',
   'err.expired': 'A mercadoria aqui está fora da validade – não a tirar, o pedido recebe outro lote',

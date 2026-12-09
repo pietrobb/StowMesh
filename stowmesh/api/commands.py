@@ -163,7 +163,7 @@ PARAMS = {
     "travel_mode": str, "cart_code": str,
     "max_volume_l": QTY, "max_weight_kg": QTY,
     "release": bool,
-    "valid_from": datetime, "now": datetime, "due_at": datetime,
+    "valid_from": datetime, "due_at": datetime,
     "customer_ref": str, "channel": str,
     "ship_to": dict, "attrs": dict,
     "rules": _list(list[dict]),
@@ -173,6 +173,10 @@ PARAMS = {
     "template": dict, "parent_code": str, "start_code": str,
     "step": INT,
 }
+
+# U13: parametre iba pre skúšky v procese (čas plánovača) — cez HTTP by budúci čas vrátil rozrobené jazdy
+# a vystrelil šablóny predčasne
+LOCAL_ONLY = {"now"}
 
 AREA = {"items": "kmeňové dáta", "orders": "ERP doklady", "receipt": "príjem", "returns": "vratky", "issues": "výdaj bez dokladu", "loans": "výpožičky", "stockops": "zásoba", "outbound": "vychystanie", "carts": "vychystanie",
         "dispatch": "expedícia", "shipments": "expedícia", "counting": "inventúra", "signals": "signály",
@@ -204,7 +208,9 @@ def check_erp_scope(db, who, name, roles, kw):
         with db.connect() as c:
             target, looked_up = c.scalar(ERP_TARGET[name], kw), True
     if target is None:
-        return                                   # príkaz bez systému ERP, alebo doklad neexistuje (rozhodne doména)
+        if looked_up:                            # U17: neexistujúci doklad (alebo bez ERP) rovnako ako cudzí
+            raise ApiError(404, "not_found", "Doklad neexistuje")
+        return                                   # príkaz bez systému ERP
     if who.erp_system_id is None:
         raise ApiError(403, "erp_binding_required", "Token adaptéra nie je viazaný na systém ERP (service --erp)")
     if target != who.erp_system_id:
@@ -222,6 +228,8 @@ REQUIRED = {"pick_short": {"location_id"}}
 def request_model(name, fn):
     fields = {"step_id": (UUID, ...), "client_time": (datetime | None, None)}
     for p in list(inspect.signature(fn).parameters.values())[2:]:
+        if p.name in LOCAL_ONLY:
+            continue
         typ = PARAMS[p.name]
         if p.default is inspect.Parameter.empty or p.name in REQUIRED.get(name, ()):
             fields[p.name] = (typ, ...)

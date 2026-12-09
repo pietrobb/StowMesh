@@ -35,7 +35,7 @@ The message is stored and processed at once; the answer carries the result. The 
 
 | `doc_kind` / `action` | Payload | Effect |
 |---|---|---|
-| `item` / `upsert` | `sku`, `name`, `uom`, `weight_kg`, `volume_l`, `barcodes`, `tag_tracked`, `is_active`, `fragile`; `erp_doc_id` = item code in the ERP | creates or updates the item; lines waiting in `error` for this code are mapped |
+| `item` / `upsert` | `sku`, `name`, `uom`, `weight_kg`, `volume_l`, `barcodes`, `tag_tracked`, `is_active`, `fragile`; `erp_doc_id` = item code in the ERP | creates or updates the item; lines waiting in `error` for this code are mapped; a barcode outside 4–64 printable characters is skipped and listed in the result as `skipped_barcodes` (the item is still applied) |
 | `inbound_order` / `upsert` | `warehouse_code` or `warehouse_id`, `erp_doc_no`, `kind` (`purchase`, `customer_return`, `transfer`), `lines`, `hold_on_receipt` | creates an expected receipt |
 | `outbound_order` / `upsert` | `warehouse_code`, `erp_doc_no`, `kind`, `priority`, `lines`, `customer_ref`, `ship_to`, `carrier_code`, `channel`, `due_at` (ISO 8601 with time zone), `attrs` | creates an order, or applies a new version of an existing one |
 | `outbound_order` / `cancel` | `reason` | cancels the order (see 5) |
@@ -127,6 +127,10 @@ queue with a new send number and key) or `ack_receipt_part` by the office (booke
 - `cancel_order` releases allocations at once. With no goods in parcels the order is cancelled immediately; with
   goods it waits in `cancel_pending` until they are taken back (`unpick`). A confirmed or shipped order is not
   cancelled — the ERP gets `order.cancel.result` with the reason.
+- **A cancellation is final.** A later version of a cancelled order is `rejected` (`bad_state`); to deliver the
+  goods after all, the ERP sends a new document id. A cancellation of an order Stowmesh has never seen (tombstone,
+  section 2) also answers with `order.cancel.result` (`cancelled: true`); the tombstone belongs to the warehouse
+  given in the cancel payload (`warehouse_code`), otherwise to the first warehouse.
 
 ## 6. What an adapter must do
 

@@ -52,9 +52,9 @@ def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_
         insert(c, "erp_item_ref", dict(erp_system_id=erp_system_id, owner_id=owner, erp_code=code, item_id=item_id),
                returning=False)
     remapped = remap_error_lines(c, ctx, erp_system_id, code)      # M5: vždy — je idempotentné
-    if barcodes is not None:
-        set_barcodes(c, item_id, barcodes)
-    return {"item_id": item_id, "created": created, **({"remapped": remapped} if remapped else {})}
+    skipped = set_barcodes(c, item_id, barcodes) if barcodes is not None else []
+    return {"item_id": item_id, "created": created, **({"remapped": remapped} if remapped else {}),
+            **({"skipped_barcodes": skipped} if skipped else {})}
 
 
 def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
@@ -65,24 +65,30 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
                        {"e": erp_system_id, "c": code})
     if item_id is None:
         raise DomainError("not_found", f"Artikel s kódom {code} v sklade nie je — najprv kmeňové dáta artikla")
-    wanted = sorted({str(b).strip() for b in barcodes or () if str(b).strip()})
-    if not wanted or any(not 4 <= len(b) <= 64 for b in wanted):
-        raise DomainError("bad_payload", "Čiarový kód musí mať 4 až 64 znakov")
+    given = sorted({str(b).strip() for b in barcodes or () if str(b).strip()})
+    wanted = [b for b in given if _barcode_ok(b)]
+    if not wanted:
+        raise DomainError("bad_payload", "Čiarový kód musí mať 4 až 64 tlačiteľných znakov")
     lock(c, "item", item_id, "Artikel")
     have = set(c.column(f"SELECT barcode FROM {S}.item_barcode WHERE item_id = %(i)s", {"i": item_id}))
     added = [b for b in wanted if b not in have]
     for b in added:
         insert(c, "item_barcode", dict(item_id=item_id, barcode=b), returning=False)
-    return {"item_id": item_id, "added": added}
+    skipped = [b for b in given if not _barcode_ok(b)]
+    return {"item_id": item_id, "added": added, **({"skipped_barcodes": skipped} if skipped else {})}
+
+
+def _barcode_ok(b):
+    return 4 <= len(b) <= 64 and b.isprintable()
 
 
 def set_barcodes(c, item_id, barcodes):
-    """Celý zoznam čiarových kódov artikla (chýbajúce sa zmažú, nové pridajú)."""
+    """Celý zoznam čiarových kódov artikla (chýbajúce sa zmažú, nové pridajú). U10: neplatný kód (mimo 4 až 64
+    tlačiteľných znakov) sa vynechá a vráti — artikel aj jeho doklady kvôli nemu nečakajú. Vráti vynechané kódy."""
     if isinstance(barcodes, (str, bytes)) or not hasattr(barcodes, "__iter__"):
         raise DomainError("bad_payload", "Čiarové kódy sú zoznam")
-    wanted = sorted({str(b).strip() for b in barcodes if str(b).strip()})
-    if any(not 4 <= len(b) <= 64 or not b.isprintable() for b in wanted):     # M23: ako add_item_barcodes
-        raise DomainError("bad_payload", "Čiarový kód musí mať 4 až 64 tlačiteľných znakov")
+    given = sorted({str(b).strip() for b in barcodes if str(b).strip()})
+    wanted = [b for b in given if _barcode_ok(b)]
     p = {"i": item_id}
     c.execute(f"DELETE FROM {S}.item_barcode WHERE item_id = %(i)s"
               + (f" AND barcode NOT IN ({in_list('b', wanted, p)})" if wanted else ""), p)
@@ -90,3 +96,4 @@ def set_barcodes(c, item_id, barcodes):
     for b in wanted:
         if b not in have:
             insert(c, "item_barcode", dict(item_id=item_id, barcode=b), returning=False)
+    return [b for b in given if not _barcode_ok(b)]

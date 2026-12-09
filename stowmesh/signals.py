@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from .core import (S, DBNOW, SIGNAL_WEIGHT, DomainError, effective, insert, new_status, require_role, setting,
-                   quantity, signal)
+                   one, quantity, signal)
 from .counting import COUNT_ROLES, _new_count_location, ensure_recount
 
 COMMANDS = ("report_signal", "found_here", "recount_list")
@@ -77,7 +77,8 @@ def scores(c, warehouse_id, as_of=None, location_id=None):
         " AND s.occurred_at <= %(now)s" if as_of is not None else "")
     only_l = location_id is not None
     if only_l:
-        here = c.one(f"SELECT zone_id, walk_seq FROM {S}.location WHERE id = %(l)s", p)
+        here = one(c, f"SELECT zone_id, walk_seq FROM {S}.location WHERE id = %(l)s AND warehouse_id = %(w)s", p,
+                   "Lokácia")                                           # U17: neexistujúca = 404, nie 500
         p.update(z=here.zone_id, ws=here.walk_seq)
         # signály, ktoré môžu prispieť lokácii L: na nej, u susedov, prebytok artikla, ktorý L drží,
         # manko, ku ktorému ten istý človek v okne bral z L

@@ -213,7 +213,8 @@ def test_pin_lockout_parallel(api, monkeypatch):
     assert len(checked) <= auth.PIN_MAX_FAILURES, codes
     assert all(c == 429 for _, c in codes if c not in (200, 401)), codes
     with api.w.db.connect() as c:
-        locked = c.scalar(f"SELECT locked_until FROM {auth.S}.pin_throttle WHERE subject = 'login:skladnik9'")
+        locked = c.scalar(f"SELECT locked_until FROM {auth.S}.pin_throttle WHERE subject = %(s)s",
+                          {"s": auth._login_subject(c, "skladnik9")})
     assert (locked is None) == ((("432100", 200)) in codes), codes  # zámok zruší iba úspešné prihlásenie
 
 

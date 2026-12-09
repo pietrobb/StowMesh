@@ -198,6 +198,8 @@ def cancel_erp_order(c, ctx, *, erp_system_id, erp_doc_id, erp_version, reason, 
                                            kind="sale"))
     new_status(c, ctx, "outbound_order", oid, "new")
     set_status(c, ctx, "outbound_order", oid, "new", "cancelled", str(reason)[:500])
+    emit(c, erp_system_id, "order.cancel.result", "outbound_order", oid,      # U9: ako pri bežnom storne
+         {"erp_doc_id": erp_doc_id, "erp_version": int(erp_version), "cancelled": True})
     return {"order_id": oid, "status": "cancelled", "tombstone": True,
             "message": f"Výdajka {erp_doc_id} v sklade nebola; jej staršie verzie sa nespracujú"}
 

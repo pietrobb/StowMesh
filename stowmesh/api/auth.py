@@ -121,7 +121,7 @@ def set_pin(db, login, pin):
         if not c.execute(f"UPDATE {S}.app_user SET pin_hash = %(h)s WHERE login = %(l)s",
                          {"h": hash_pin(pin), "l": login}):
             raise ValueError(f"Používateľ {login} neexistuje")
-        c.execute(f"DELETE FROM {S}.pin_throttle WHERE subject = %(s)s", {"s": _login_subject(login)})
+        c.execute(f"DELETE FROM {S}.pin_throttle WHERE subject = %(s)s", {"s": _login_subject(c, login)})
         # nový PIN odhlási používateľa zo všetkých zariadení — kto poznal starý PIN, nepracuje ďalej (K24)
         now, p = NOW[c.dialect], {"l": login}
         mine = f"SELECT s.id FROM {S}.work_session s JOIN {S}.app_user u ON u.id = s.user_id " \
@@ -160,7 +160,9 @@ def _touch_session(db, token_id, idle_minutes, session_hours):
     with db.begin() as c:
         c.execute(f"UPDATE {S}.api_token SET expires_at = {IDLE_EXTEND[c.dialect]} "
                   f"WHERE id = %(t)s AND expires_at < {SOON[c.dialect]}",
-                  {"t": token_id, "h": int(session_hours * 60), "i": idle_minutes, "s": idle_minutes - 1})
+                  # U17: pri limite 1 min sa zapisuje pri každej požiadavke (s idle − 1 = 0 by sa neposunula nikdy)
+                  {"t": token_id, "h": int(session_hours * 60), "i": idle_minutes,
+                   "s": idle_minutes - 1 if idle_minutes > 1 else idle_minutes})
 
 
 def authenticate(db, token, idle_minutes=0, session_hours=24):
@@ -235,9 +237,12 @@ class LoginRequest(BaseModel):
 router = APIRouter(prefix="/v1/auth", tags=["auth"])
 
 
-def _login_subject(login):
-    # M22: bez ohľadu na veľkosť písmen — pri kolácii CI na SQL Serveri je „Jano“ aj „JANO“ ten istý používateľ
-    return f"login:{login.casefold()}"
+def _login_subject(c, login):
+    """Počítadlo PIN pre login, bez ohľadu na veľkosť písmen (M22). U17: pre existujúceho používateľa jeho login
+    z databázy — tá ho nájde podľa svojej kolácie (pri kolácii *_CI_AI je „Jano“, „JANO“ aj „Jáno“ ten istý),
+    takže varianty zápisu, ktoré databáza pustí k jednému používateľovi, nemajú každý svoj limit."""
+    found = c.scalar(f"SELECT login FROM {S}.app_user WHERE login = %(l)s", {"l": login})
+    return f"login:{(found or login).casefold()}"
 
 
 def _device_subject(device_id):
@@ -281,7 +286,8 @@ def _take_attempt(db, login, device_id):
     PIN_LOCK_MINUTES. Počíta sa v okne PIN_LOCK_MINUTES od prvej chyby (staré preklepy sa nesčítajú naprieč zmenami).
     Úspešné prihlásenie vynuluje počítadlo svojho loginu, zariadeniu vráti iba svoj pokus — inak by skladník
     vlastným PIN-om medzi pokusmi mazal limit hádania cudzích loginov. Vráti None (pokus vzatý), "device" alebo "login"."""
-    subjects = (_device_subject(device_id), _login_subject(login))
+    with db.connect() as c:
+        subjects = (_device_subject(device_id), _login_subject(c, login))
     if not _ensure_throttle(db, subjects):
         return "device"
     try:
@@ -336,7 +342,7 @@ def login(body: LoginRequest, request: Request, who: Principal = Depends(princip
         c.execute(f"UPDATE {S}.device SET last_seen = {now} WHERE id = %(d)s", p)
         c.execute(f"UPDATE {S}.pin_throttle SET failures = 0, locked_until = NULL, window_until = NULL "
                   "WHERE subject = %(b)s AND (failures > 0 OR locked_until IS NOT NULL)",
-                  {"b": _login_subject(login_name)})
+                  {"b": _login_subject(c, login_name)})
         # zariadeniu sa vráti iba tento pokus, chyby pred ním ostanú (K13: vlastný PIN nemaže limit hádania)
         c.execute(f"UPDATE {S}.pin_throttle SET failures = failures - 1 "
                   "WHERE subject = %(a)s AND failures > 0 AND locked_until IS NULL",
@@ -349,7 +355,7 @@ def login(body: LoginRequest, request: Request, who: Principal = Depends(princip
         c.execute(f"UPDATE {S}.api_token SET expires_at = {EXPIRES[c.dialect]} WHERE id = %(id)s",
                   {"m": minutes, "id": tid})
         roles = sorted(c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": u.id}))
-    return {"token": token, "session_id": sid, "expires_in_hours": hours,
+    return {"token": token, "session_id": sid, "expires_in_hours": hours, "idle_minutes": idle,   # U17: pre aplikáciu
             "user": {"id": u.id, "login": u.login, "display_name": u.display_name, "lang": u.lang}, "roles": roles}
 
 

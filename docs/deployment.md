@@ -116,11 +116,17 @@ A full connection pool answers 503 with `Retry-After` instead of piling up. A se
 scanner left alone does not keep working under the previous worker's name.
 
 `serve` also runs the scheduler: every minute, for each warehouse, it calls `wave_tick` — abandoned runs go back to
-the queue, scheduled/count/carrier wave templates fire, and reallocation requests that were not processed right
-after the step (a crash, a deadlock) are processed. It writes under the user `scheduler` (created on first start,
-no PIN, no roles — it cannot log in). Several API processes may run it at the same time. Turn it off with
-`--tick-seconds 0` only if something else calls `wave_tick` for every warehouse every minute (`POST /v1/commands/wave_tick`, role `integration` or `office`); otherwise orders
-waiting for a reallocation hang and the invariant checker reports `12_replan_stale`.
+the queue, scheduled/count/carrier wave templates fire, reallocation requests that were not processed right after
+the step (a crash, a deadlock) are processed, and short orders whose items are free on the shelf again are
+allocated. It writes under the user `scheduler` (created on first start, no PIN, no roles — it cannot log in).
+Several API processes may run it at the same time. Turn it off with `--tick-seconds 0` only if something else
+calls `wave_tick` for every warehouse every minute (`POST /v1/commands/wave_tick`, role `integration` or
+`office`); otherwise orders waiting for a reallocation hang and the invariant checker reports `12_replan_stale`
+and `12_short_refill_stale`.
+
+Another ASGI server (gunicorn with uvicorn workers, your own uvicorn call) builds the app with
+`create_app(db)`: the scheduler then runs only if `STOWMESH_TICK_SECONDS` is set (e.g. `60`). Without it the
+app logs a warning at start-up that the scheduler is not running.
 
 Example systemd unit:
 

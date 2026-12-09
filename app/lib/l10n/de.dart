@@ -209,6 +209,7 @@ const Map<String, String> de = {
   'common.cancel': 'Abbrechen',
   'common.ok': 'OK',
   'err.network': 'Server nicht erreichbar. WLAN und Serveradresse prüfen.',
+  'err.insecure_http': 'Diese App darf keine unverschlüsselte Verbindung (http) verwenden. Serveradresse mit https eingeben.',
   'err.bad_login': 'Falscher Name oder PIN',
   'err.invalid_token': 'Das Geräte-Token ist ungültig',
   'err.expired': 'Die Ware hier hat das MHD überschritten – nicht nehmen, der Auftrag bekommt eine andere Charge',

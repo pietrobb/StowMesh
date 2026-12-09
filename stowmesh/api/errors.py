@@ -5,13 +5,17 @@ na HTTP stav: forbidden 403, not_found 404, chybné zadanie 422, všetko ostatn�
 zásoby …) 409. Hodnota, ktorú odmietne databáza (CHECK, dĺžka, rozsah) = 422 invalid_value. Plný zásobník
 spojení = 503 s Retry-After; neočakávaná chyba databázy = 500 bez podrobností.
 """
+import json
 import logging
+import re
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from ..core import DomainError
+from ..core import DomainError, bad_text
 from ..db import DatabaseError, Overloaded, is_data_error
 
 log = logging.getLogger("stowmesh.api")
@@ -39,7 +43,9 @@ def _body(code, message, **extra):
 
 
 MAX_BODY = 16 * 1024 * 1024        # M22: telo požiadavky najviac 16 MB (najväčšie je import priestoru)
+OPEN_BODY = 64 * 1024              # U17: väčšie telo sa číta až po overení tokenu (inak zahltenie bez prihlásenia)
 MAX_QUERY_PARAMS = 200
+_ESCAPE = re.compile(rb"\\u(?:0000|[dD][89a-fA-F][0-9a-fA-F]{2})")
 
 
 class InputGuard:
@@ -59,7 +65,7 @@ class InputGuard:
         if query.count(b"&") >= MAX_QUERY_PARAMS:     # M22: opakované ?status=…; SQL Server najviac 2 100 parametrov
             return await self._reject(scope, receive, send, 422, "invalid_value",
                                       f"Dotaz má viac ako {MAX_QUERY_PARAMS} parametrov")
-        messages, size = [], 0
+        messages, size, verified = [], 0, False
         while True:
             m = await receive()
             messages.append(m)
@@ -68,11 +74,25 @@ class InputGuard:
             size += len(m.get("body", b""))
             if size > self.max_body:
                 return await self._reject(scope, receive, send, 413, "too_large", f"Telo požiadavky má viac ako {self.max_body} B")
+            if size > OPEN_BODY and not verified:
+                if not await run_in_threadpool(_token_ok, scope):
+                    return await self._reject(scope, receive, send, 401, "invalid_token",
+                                              "Neplatný alebo expirovaný token")
+                verified = True
             if not m.get("more_body"):
                 break
         body = b"".join(m.get("body", b"") for m in messages if m["type"] == "http.request")
-        if b"\\u0000" in body or b"\x00" in body:
+        if b"\x00" in body:
             return await self._reject(scope, receive, send, 422, "invalid_value", "Požiadavka obsahuje znak NUL")
+        if _ESCAPE.search(body):                       # U3: \u0000 alebo \uD800–\uDFFF v JSON — overí sa text
+            try:
+                problem = bad_text(json.loads(body))
+            except ValueError:                         # nie je JSON: odpovie koncový bod
+                problem = None
+            except RecursionError:
+                problem = "JSON je príliš hlboko vnorený"
+            if problem:
+                return await self._reject(scope, receive, send, 422, "invalid_value", problem)
 
         async def replay():
             return messages.pop(0) if messages else await receive()
@@ -81,6 +101,18 @@ class InputGuard:
     @staticmethod
     async def _reject(scope, receive, send, status, code, message):
         await JSONResponse(_body(code, message), status_code=status)(scope, receive, send)
+
+
+def _token_ok(scope):
+    """Platný token v hlavičke Authorization (bez posunutia relácie — to urobí koncový bod)."""
+    from .auth import authenticate
+    state = getattr(scope.get("app"), "state", None)
+    db = getattr(state, "db", None)
+    if db is None:
+        return True                                    # aplikácia bez databázy (nemá čo chrániť)
+    head = dict(scope.get("headers") or ()).get(b"authorization", b"").decode("latin-1")
+    scheme, _, token = head.partition(" ")
+    return scheme.lower() == "bearer" and bool(token.strip()) and authenticate(db, token.strip()) is not None
 
 
 def install(app: FastAPI):
@@ -107,11 +139,24 @@ def install(app: FastAPI):
         log.error("chyba databázy: %s %s", request.method, request.url.path, exc_info=e)
         return JSONResponse(_body("internal", "Interná chyba servera"), status_code=500)
 
+    @app.exception_handler(UnicodeEncodeError)
+    def unencodable(request: Request, e: UnicodeEncodeError):     # U3: poistka za InputGuard (napr. text v dotaze)
+        log.info("nezakódovateľný text %s %s", request.method, request.url.path)
+        return JSONResponse(_body("invalid_value", "Text obsahuje neplatný znak"), status_code=422)
+
     @app.exception_handler(Exception)
     def unexpected(request: Request, e: Exception):
         # exc_info=e: v handleri už nie je aktívna výnimka, log.exception by zapísal „NoneType: None“ (K24)
         log.error("neočakávaná chyba: %s %s", request.method, request.url.path, exc_info=e)
         return JSONResponse(_body("internal", "Interná chyba servera"), status_code=500)
+
+    @app.exception_handler(StarletteHTTPException)
+    def http_error(request: Request, e: StarletteHTTPException):
+        # U17: aj chyby rámca (neznáma cesta, zlá metóda, nečitateľné telo — napr. hlboko vnorený JSON) vo formáte API
+        if e.status_code == 404:
+            return JSONResponse(_body("not_found", "Neznáma cesta"), status_code=404)
+        return JSONResponse(_body("invalid_request", str(e.detail)), status_code=e.status_code,
+                            headers=getattr(e, "headers", None))
 
     @app.exception_handler(RequestValidationError)
     def invalid_request(request: Request, e: RequestValidationError):

@@ -10,6 +10,7 @@ priestorového modelu a jej úlohy sa zoradia podľa trasy (route). Úloha ostá
 Zámky: výdajky -> riadky -> úlohy -> jazdy -> vlna (podľa id).
 """
 import json
+import logging
 from datetime import datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -24,6 +25,8 @@ COMMANDS = ("set_setting", "set_pick_rules", "upsert_wave_template", "set_carrie
             "upsert_cart_type", "create_wave", "release_wave", "unrelease_wave", "cancel_wave", "wave_tick",
             "take_next_run", "assign_run", "leave_run", "start_run")
 INTERNAL = ("tick_abandoned", "tick_template")     # časti plánovača (wave_tick), nie sú v API
+
+log = logging.getLogger("stowmesh.waves")
 
 _LIVE_SQL = "('open', 'assigned', 'in_progress')"
 
@@ -794,22 +797,38 @@ def _carrier_due(c, wh, t, rules, now, local, tz):
 REPLAN_SWEEP_MIN = 2         # plánovač vezme požiadavku na preplánovanie, ktorú nik nespracoval do 2 min (M1)
 
 
+def refill_ready_items(c, wh):
+    """U1: artikle, ktoré chýbajú neuvoľneným výdajkám short a majú rezervovateľnú zásobu (bez zámku)."""
+    from .outbound import _candidates
+    items = c.column(f"SELECT DISTINCT l.item_id FROM {S}.outbound_line l JOIN {S}.outbound_order o "
+                     f"ON o.id = l.order_id WHERE o.warehouse_id = %(w)s AND o.status = 'short' "
+                     f"AND l.status = 'short' ORDER BY l.item_id", {"w": wh})
+    ready = set()
+    for k in range(0, len(items), 1000):              # SQL Server: najviac 2 100 parametrov v príkaze
+        ready |= set(_candidates(c, wh, items[k:k + 1000]))
+    return sorted(ready)
+
+
 def wave_tick(db, ctx, *, warehouse_id, now=None):
     """Plánovač (každú minútu ho volá stowmesh/scheduler.py v procese API): opustené jazdy späť do zásobníka, uvoľnenie vĺn šablón v čase,
     pri počte a podľa odvozov prepravcov a nespracované požiadavky na preplánovanie. Každá časť je vlastná
     transakcia — chyba jednej šablóny ostatné nezastaví a je vo výsledku (errors).
+    U1: výdajky short, pre ktorých artikle je rezervovateľná zásoba, dorezervuje (dorezervovanie po kroku sa mohlo
+    stratiť pádom medzi transakciami, alebo zásobu uvoľnilo storno inej výdajky).
     now = čas pre skúšku (inak čas databázy)."""
-    from .domain import run
+    from .domain import refill_items, run
     wh = warehouse_id
     side = Ctx(user_id=ctx.user_id)
-    out = {"abandoned": [], "released": [], "replans": [], "errors": []}
+    out = {"abandoned": [], "released": [], "replans": [], "refilled": [], "errors": []}
 
     def part(name, **kw):
         try:
             return run(db, side, name, **kw)
-        except DomainError as e:
+        except Exception as e:  # noqa: BLE001 — U4: aj chyba databázy či kódu zastaví iba túto časť
+            if not isinstance(e, DomainError):
+                log.exception("plánovač: sklad %s, %s %s", wh, name, kw)
             out["errors"].append({"step": name, "id": kw.get("template_id") or kw.get("request_id"),
-                                  "code": e.code, "message": str(e)})
+                                  "code": getattr(e, "code", "internal"), "message": str(e)})
             return None
 
     res = part("tick_abandoned", warehouse_id=wh, now=now)
@@ -822,6 +841,8 @@ def wave_tick(db, ctx, *, warehouse_id, now=None):
                  else "DATEADD(minute, -%(m)s, SYSDATETIMEOFFSET())")
         replans = c.column(f"SELECT id FROM {S}.replan_request WHERE warehouse_id = %(w)s AND status = 'open' "
                            f"AND created_at < {since} ORDER BY id", {"w": wh, "m": REPLAN_SWEEP_MIN})
+        ready = refill_ready_items(c, wh)
+    out["refilled"] = refill_items(db, side, wh, ready, out["errors"])
     for tid in templates:
         res = part("tick_template", warehouse_id=wh, template_id=tid, now=now)
         if res:
@@ -846,7 +867,8 @@ def tick_abandoned(c, ctx, *, warehouse_id, now=None):
                    "AND status IN ('assigned', 'in_progress') AND cart_dropped_at IS NULL "
                    "AND COALESCE(last_seen_at, created_at) < %(t)s ORDER BY id", {"w": wh, "t": limit}):
         run = lock(c, "pick_run", r.id, "Jazda")
-        if run.status in ("assigned", "in_progress") and run.cart_dropped_at is None:
+        seen = run.last_seen_at or run.created_at
+        if run.status in ("assigned", "in_progress") and run.cart_dropped_at is None and seen < limit:   # U12
             set_status(c, ctx, "pick_run", run.id, run.status, "open", extra={"assigned_to": None})
             out["abandoned"].append(run.id)
     return out

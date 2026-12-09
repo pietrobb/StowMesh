@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:stowmesh_scanner/api.dart';
 import 'package:stowmesh_scanner/app_scope.dart';
@@ -121,7 +124,51 @@ void main() {
       await s.login('jano', '1234');
       await s.disconnect();
       expect(s.stage, Stage.disconnected);
+      await pumpEventQueue(); // the server is told in the background (U17)
       expect(server.loggedOut, isTrue);
+    });
+
+    test('U17: the idle limit comes from the server; disconnect does not wait for the network', () async {
+      final server = FakeServer()..idleMinutes = 5;
+      var now = DateTime(2026, 12, 9, 8);
+      final store = MemoryStore();
+      final s = Session(store, clientFactory: (u) => ApiClient(u, client: MockClient(server.handle)), clock: () => now);
+      await s.start();
+      await s.connect('127.0.0.1:8080', deviceToken);
+      await s.login('jano', '1234');
+      expect(s.idleLimit, const Duration(minutes: 5));
+      now = now.add(const Duration(minutes: 6));
+      await s.refresh();
+      expect(s.stage, Stage.loggedOut);
+
+      server.idleMinutes = 0; // only the longest session on the server: the app does not log out by itself
+      await s.login('jano', '1234');
+      expect(s.idleLimit, isNull);
+      now = now.add(const Duration(hours: 3));
+      await s.refresh();
+      expect(s.stage, Stage.loggedIn);
+      final again = Session(store, clientFactory: (u) => ApiClient(u, client: MockClient(server.handle)));
+      await again.start();
+      expect(again.idleLimit, isNull); // kept on the device for the next start
+
+      final hang = Completer<http.Response>();
+      final offline = Session(MemoryStore(), clientFactory: (u) => ApiClient(u, client: MockClient((r) {
+            if (r.url.path == '/v1/auth/logout') return hang.future; // no network: never answers
+            return server.handle(r);
+          })));
+      await offline.start();
+      await offline.connect('127.0.0.1:8080', deviceToken);
+      await offline.login('jano', '1234');
+      await offline.disconnect().timeout(const Duration(seconds: 1));
+      expect(offline.stage, Stage.disconnected);
+      hang.complete(http.Response('{}', 200));
+    });
+
+    test('U17: plain http forbidden by the platform is not a network error', () {
+      final t = T('en');
+      final e = ApiException(0, 'insecure_http', 'Bad state: Insecure HTTP is not allowed by platform: http://x');
+      expect(errorText(t, e), t('err.insecure_http'));
+      expect(errorText(t, ApiException(0, 'network', 'SocketException')), t('err.network'));
     });
 
     test('expired session at start goes to login', () async {
@@ -244,6 +291,11 @@ void main() {
     expect(find.byKey(const Key('connect.read')), findsNothing);   // only this attempt's error, not the old card
     expect(session.stage, Stage.disconnected);
     scanner.add(Scan(const ConnectLink('http://10.0.0.5:8080', deviceToken).format(), ScanSource.device));
+    await tester.pumpAndSettle();
+    // U17: a code with plain http only fills the fields — the warning is seen and the person connects by hand
+    expect(session.stage, Stage.disconnected);
+    expect(find.byKey(const Key('connect.insecure')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('connect.button')));
     await tester.pumpAndSettle();
     expect(session.stage, Stage.loggedOut);
 

@@ -156,7 +156,8 @@ def _follow_up(db, ctx, follow, result):
       * M1 — požiadavky na preplánovanie, ktoré v kroku vznikli (cudzie rezervácie pri „Nenašiel som“, presun
         nálepky, manko inventúry), sa spracujú hneď; nepodarené ostanú otvorené a vezme ich plánovač (wave_tick);
       * M7 — dorezervovanie výdajok short po kroku, ktorý pridal použiteľnú zásobu; výsledok ide do "refilled"
-        (uložený výsledok kroku pre opakovanie ho nemá — dorezervovanie sa nezopakuje)."""
+        (uložený výsledok kroku pre opakovanie ho nemá — dorezervovanie sa nezopakuje; U1: čo sa nepodarí,
+        dorezervuje plánovač)."""
     side = Ctx(user_id=ctx.user_id)
     if not getattr(db, "defer_replans", False):
         for rid in follow["replans"]:
@@ -166,13 +167,38 @@ def _follow_up(db, ctx, follow, result):
                 log.exception("process_replan %s po kroku zlyhal — ostáva otvorená pre plánovač", rid)
     refilled = []
     for wh, items in sorted(follow["refills"].items()):
-        try:
-            refilled += run(db, side, "refill", warehouse_id=wh, item_ids=sorted(items))["refilled"]
-        except Exception:  # noqa: BLE001
-            log.exception("dorezervovanie artiklov %s po kroku zlyhalo", sorted(items))
+        refilled += refill_items(db, side, wh, items)
     if follow["refills"] and isinstance(result, dict) and "refilled" in result:
         result = {**result, "refilled": refilled}
     return result
+
+
+def refill_items(db, ctx, wh, items, errors=None):
+    """Dorezervovanie výdajok short pre artikle, každá výdajka vo vlastnej transakcii (U1, U8). Chyba jednej výdajky
+    ostatné nezastaví — zapíše sa do logu (a do errors); nedorezervované vezme plánovač (wave_tick)."""
+    from .outbound import refill_candidates
+    items = set(items)
+    if not items:
+        return []
+    with db.connect() as c:
+        cands = refill_candidates(c, wh, items)
+    done = []
+    for oid, its in cands:
+        its = items & its
+        if not its:
+            continue
+        try:
+            res = run(db, ctx, "refill_order", order_id=oid, item_ids=sorted(its))
+        except Exception as e:  # noqa: BLE001 — vedľajší účinok nesmie zhodiť potvrdený krok ani plánovač
+            log.exception("dorezervovanie výdajky %s zlyhalo", oid)
+            if errors is not None:
+                errors.append({"step": "refill_order", "id": oid, "code": getattr(e, "code", "error"),
+                               "message": str(e)})
+            continue
+        items -= set(res["exhausted"])
+        if res["refilled"]:
+            done.append(res["refilled"])
+    return done
 
 
 def run(db, ctx, command, **kw):

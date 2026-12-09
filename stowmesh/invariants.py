@@ -114,14 +114,15 @@ SELECT l.id FROM {S}.{t}_line l JOIN {S}.{t}_order o ON o.id = l.order_id
          WHERE r.erp_system_id = o.erp_system_id AND r.erp_code = l.erp_item_code) = 1"""
        for t, states in (("inbound", "'expected', 'receiving', 'received'"), ("outbound", "'new', 'allocated', 'short'"))},
     # M24: nerezervovaný tovar na vozíku bez živej jazdy (na vozík ide tovar iba zberom jazdy s rezerváciou).
-    # Povolené sú dva stavy toku: storno počas zberu (posledná jazda vozíka zrušená, tovar čaká na vrátenie na
-    # regál) a manko na vozíku (prepočet vozíka ešte nie je hotový).
+    # Povolené sú stavy toku: storno počas zberu (posledná jazda vozíka zrušená, alebo U2: hotová, keď sa zrušila
+    # iba časť jej výdajok — tovar čaká na vrátenie na regál; start_run neprijme neprázdny vozík) a manko na
+    # vozíku (prepočet vozíka ešte nie je hotový).
     "15_cart_free_goods": f"""
 SELECT s.id FROM {S}.stock s JOIN {S}.location l ON l.id = s.location_id
  WHERE l.kind = 'cart' AND s.qty > s.allocated_qty
    AND NOT EXISTS (SELECT 1 FROM {S}.pick_run r WHERE r.cart_location_id = l.id
                     AND r.status IN ('open', 'assigned', 'in_progress'))
-   AND NOT EXISTS (SELECT 1 FROM {S}.pick_run r WHERE r.cart_location_id = l.id AND r.status = 'cancelled'
+   AND NOT EXISTS (SELECT 1 FROM {S}.pick_run r WHERE r.cart_location_id = l.id AND r.status IN ('cancelled', 'done')
                     AND r.id = (SELECT MAX(r2.id) FROM {S}.pick_run r2 WHERE r2.cart_location_id = l.id))
    AND NOT EXISTS (SELECT 1 FROM {S}.count_location cl WHERE cl.location_id = l.id
                     AND cl.status IN ('pending', 'counting'))""",
@@ -145,6 +146,25 @@ SELECT i.id FROM {S}.stock_issue i
                       "AND r.created_at < now() - interval '30 minutes'",
         "mssql": f"SELECT r.id FROM {S}.replan_request r WHERE r.status = 'open' "
                  "AND r.created_at < DATEADD(minute, -30, SYSDATETIMEOFFSET())"},
+    # U1: neuvoľnená výdajka short, hoci jej artikel leží voľný a rezervovateľný dlhšie ako 30 min — dorezervovanie
+    # po kroku sa stratilo a plánovač (wave_tick) ho nedorobil. Dávky s dátumom spotreby sa nekontrolujú
+    # (minimálna trvanlivosť je nastavenie skladu), ani miesta s otvoreným odpisom alebo „Nenašiel som“.
+    "12_short_refill_stale": {d: f"""
+SELECT DISTINCT o.id FROM {S}.outbound_order o
+  JOIN {S}.outbound_line l ON l.order_id = o.id AND l.status = 'short'
+  JOIN {S}.stock st ON st.item_id = l.item_id AND st.warehouse_id = o.warehouse_id
+  JOIN {S}.lot lt ON lt.id = st.lot_id
+  JOIN {S}.location_effective le ON le.id = st.location_id
+ WHERE o.status = 'short' AND st.hold_code IS NULL AND st.qty > st.allocated_qty
+   AND le.effective_kind IN ('storage', 'pick') AND le.is_active = 1
+   AND (lt.receipt_part_id IS NULL OR lt.erp_confirmed_at IS NOT NULL) AND lt.best_before IS NULL
+   AND st.updated_at < {limit} AND (lt.erp_confirmed_at IS NULL OR lt.erp_confirmed_at < {limit})
+   AND NOT EXISTS (SELECT 1 FROM {S}.stock_check sc WHERE sc.location_id = le.effective_id
+                     AND sc.item_id = st.item_id AND sc.status = 'open' AND sc.reason = 'not_found')
+   AND NOT EXISTS (SELECT 1 FROM {S}.replan_request r WHERE r.status = 'open' AND r.writeoff_qty > 0
+                     AND r.location_id = st.location_id AND r.item_id = st.item_id)"""
+        for d, limit in (("postgresql", "now() - interval '30 minutes'"),
+                         ("mssql", "DATEADD(minute, -30, SYSDATETIMEOFFSET())"))},
     # Z39: otvorená rezervácia patrí živej úlohe svojho riadka; živá úloha má otvorenú rezerváciu
     "13_open_allocation_task": f"""
 SELECT a.id FROM {S}.allocation a LEFT JOIN {S}.task t ON t.id = a.task_id

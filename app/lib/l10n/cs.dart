@@ -209,6 +209,7 @@ const Map<String, String> cs = {
   'common.cancel': 'Zrušit',
   'common.ok': 'OK',
   'err.network': 'Server je nedostupný. Zkontroluj Wi-Fi a adresu serveru.',
+  'err.insecure_http': 'Tato aplikace nesmí použít nešifrované spojení (http). Zadejte adresu serveru s https.',
   'err.bad_login': 'Špatné jméno nebo PIN',
   'err.invalid_token': 'Token zařízení není platný',
   'err.expired': 'Zboží tu má prošlé datum spotřeby – neber ho, výdejka dostane jinou šarži',

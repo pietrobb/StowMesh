@@ -22,7 +22,7 @@ import logging
 import uuid
 from datetime import datetime
 
-from .core import NOW, S, Ctx, DomainError, emit, insert, lock, normalize_code
+from .core import NOW, S, Ctx, DomainError, bad_text, emit, insert, lock, normalize_code
 from .db import DatabaseError, IntegrityError, is_data_error
 from .domain import run
 
@@ -64,9 +64,10 @@ def accept(db, ctx, *, erp_system_id, doc_kind, action, erp_doc_id, erp_version,
         raise DomainError("bad_kind", "Správa potrebuje erp_doc_id a verziu >= 1")
     if len(erp_doc_id) > DOC_ID_MAX or v > VERSION_MAX:     # obálka mimo stĺpca = trvalá chyba údajov, nie 500 (K2)
         raise DomainError("bad_payload", f"erp_doc_id najviac {DOC_ID_MAX} znakov, verzia najviac {VERSION_MAX}")
+    problem = bad_text(erp_doc_id) or bad_text(payload)    # M12, U3: NUL a osamotená polovica páru UTF-16
+    if problem:
+        raise DomainError("bad_payload", f"Správa: {problem}")
     body = _canon(payload or {})
-    if "\x00" in erp_doc_id or "\\u0000" in body:          # M12: PostgreSQL znak NUL v texte neprijme
-        raise DomainError("bad_payload", "Správa obsahuje znak NUL")
     key = {"e": erp_system_id, "k": doc_kind, "d": erp_doc_id, "v": v}
     try:
         with db.begin() as c:

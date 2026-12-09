@@ -12,6 +12,7 @@ const deviceToken = 'dev-token';
 class FakeServer {
   String? session;
   bool loggedOut = false;
+  int? idleMinutes; // the server's idle limit sent at login (null = an older server without it)
   String? userLang = 'sk';
   final calls = <String>[];
   final commands = <Map<String, dynamic>>[]; // bodies of POST /v1/commands/*, with 'command'
@@ -346,7 +347,10 @@ class FakeServer {
           return _json(401, {'error': 'bad_login', 'message': 'Nesprávne meno alebo PIN'});
         }
         session = 'sess-${calls.length}';
-        return _json(200, {'token': session, 'session_id': 9, 'roles': ['picker'], 'user': {'id': 5}});
+        return _json(200, {
+          'token': session, 'session_id': 9, 'roles': ['picker'], 'user': {'id': 5},
+          if (idleMinutes != null) 'idle_minutes': idleMinutes,
+        });
       case '/v1/auth/logout':
         session = null;
         loggedOut = true;

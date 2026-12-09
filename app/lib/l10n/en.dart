@@ -210,6 +210,7 @@ const Map<String, String> en = {
   'common.cancel': 'Cancel',
   'common.ok': 'OK',
   'err.network': 'Server not reachable. Check Wi-Fi and the server address.',
+  'err.insecure_http': 'This app may not use an unencrypted connection (http). Enter the server address with https.',
   'err.bad_login': 'Wrong name or PIN',
   'err.invalid_token': 'The device token is not valid',
   'err.expired': 'The goods here are past their best-before date — do not take them, the order gets another lot',

@@ -95,6 +95,7 @@ def is_data_error(err):
 
 
 _PLACEHOLDER = re.compile(r"%\((\w+)\)s|%%")
+MS_MAX_PARAMS = 2000
 
 
 def _ms_type(v):
@@ -141,6 +142,9 @@ def _ms_parameterized(sql, params):
     inner = _PLACEHOLDER.sub(sub, sql)
     if not decl:
         return inner, None
+    if len(decl) > MS_MAX_PARAMS:
+        # U17: SQL Server berie najviac 2 100 parametrov (dlhý zoznam IN) — hodnoty idú do textu ako pri pymssql
+        return _PLACEHOLDER.sub(lambda m: "%" if m.group(1) is None else _quote(params[m.group(1)]), sql), None
     text = ("EXEC sp_executesql N'" + inner.replace("'", "''") + "', N'"
             + ", ".join(f"@{n} {t}" for n, t in decl.items()) + "', "
             + ", ".join(f"@{n} = {a}" for n, a in args.items()))

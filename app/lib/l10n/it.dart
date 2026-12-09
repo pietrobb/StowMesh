@@ -209,6 +209,7 @@ const Map<String, String> it = {
   'common.cancel': 'Annulla',
   'common.ok': 'OK',
   'err.network': 'Server non raggiungibile. Controlla il Wi-Fi e l’indirizzo del server.',
+  'err.insecure_http': 'Questa app non può usare una connessione non cifrata (http). Inserire l’indirizzo del server con https.',
   'err.bad_login': 'Nome o PIN errato',
   'err.invalid_token': 'Il token del dispositivo non è valido',
   'err.expired': 'La merce qui è scaduta – non prenderla, l’ordine riceverà un altro lotto',

@@ -209,6 +209,7 @@ const Map<String, String> hu = {
   'common.cancel': 'Mégse',
   'common.ok': 'OK',
   'err.network': 'A szerver nem érhető el. Ellenőrizd a Wi-Fit és a szerver címét.',
+  'err.insecure_http': 'Ez az alkalmazás nem használhat titkosítatlan kapcsolatot (http). Adja meg a szerver címét https-sel.',
   'err.bad_login': 'Hibás név vagy PIN',
   'err.invalid_token': 'Az eszköz tokenje érvénytelen',
   'err.expired': 'Az áru itt lejárt – ne vedd el, a rendelés másik tételt kap',

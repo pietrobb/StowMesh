@@ -209,6 +209,7 @@ const Map<String, String> pl = {
   'common.cancel': 'Anuluj',
   'common.ok': 'OK',
   'err.network': 'Serwer niedostępny. Sprawdź Wi-Fi i adres serwera.',
+  'err.insecure_http': 'Ta aplikacja nie może używać połączenia nieszyfrowanego (http). Wpisz adres serwera z https.',
   'err.bad_login': 'Zła nazwa lub PIN',
   'err.invalid_token': 'Token urządzenia jest nieważny',
   'err.expired': 'Towar tutaj jest przeterminowany – nie bierz go, zamówienie dostanie inną partię',

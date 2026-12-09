@@ -209,6 +209,7 @@ const Map<String, String> fr = {
   'common.cancel': 'Annuler',
   'common.ok': 'OK',
   'err.network': 'Serveur injoignable. Vérifier le Wi-Fi et l’adresse du serveur.',
+  'err.insecure_http': 'Cette application ne peut pas utiliser une connexion non chiffrée (http). Saisissez l’adresse du serveur en https.',
   'err.bad_login': 'Nom ou PIN incorrect',
   'err.invalid_token': 'Le jeton de l’appareil n’est pas valide',
   'err.expired': 'La DLUO de cette marchandise est dépassée – ne pas la prendre, la commande recevra un autre lot',

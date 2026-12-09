@@ -47,6 +47,11 @@ class _ConnectScreenState extends State<ConnectScreen> with ScanListener {
     _other = null;
     _server.text = link.server;
     _token.text = link.token;
+    // a code with plain http only fills the fields: the person sees the warning and connects with the button
+    if (ApiClient.normalizeBaseUrl(link.server).startsWith('http://')) {
+      setState(() => _error = null);
+      return;
+    }
     _connect();
   }
 

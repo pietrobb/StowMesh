@@ -22,6 +22,7 @@ class App extends InheritedNotifier<Session> {
 /// quantity …) but it is written in the server language; other languages get the translation of the error code.
 String errorText(T t, Object e) {
   if (e is ApiException) {
+    if (e.code == 'insecure_http') return t('err.insecure_http');
     if (e.isNetwork || (e.isUnanswered && e.code.startsWith('http_'))) return t('err.network'); // proxy 502/504
     final key = 'err.${e.code}';
     const always = {'bad_login', 'invalid_token', 'internal', 'invalid_request'};   // no useful detail from the server

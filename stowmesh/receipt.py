@@ -70,6 +70,7 @@ def receive_line(c, ctx, order, line, q, location_id, *, fifo_date, tag_code, ho
         else:
             if tag.tag_item_id != line.item_id:
                 raise DomainError("wrong_item", f"Nálepka {code} patrí inému artiklu")
+            goods_target(c, tag, order.warehouse_id)   # U15: nálepka leží inde ako naskenovaná lokácia
             tag_id = tag.id
         target = tag_id
 

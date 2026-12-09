@@ -5,6 +5,7 @@ zo zásobníka Database. Keď sú všetky spojenia obsadené dlhšie ako pool_ti
 Popis API: /docs (skúšanie požiadaviek) a /openapi.json — iba s docs=True (serve --docs).
 """
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 
@@ -16,17 +17,23 @@ from . import auth, commands, documents, erp, errors, history, loans, reads, wav
 log = logging.getLogger("stowmesh.api")
 
 
-def create_app(db, *, session_hours=24, idle_minutes=30, docs=False, tick_seconds=0):
+def create_app(db, *, session_hours=24, idle_minutes=30, docs=False, tick_seconds=None):
     """docs=True: /docs, /redoc a /openapi.json (M22: predvolene vypnuté — server býva dostupný zvonka).
     idle_minutes > 0: relácia bez požiadavky dlhšie vyprší (M15: zdieľaná čítačka); session_hours = najdlhšia relácia.
-    tick_seconds > 0: plánovač (wave_tick pre každý sklad) beží v procese API s týmto intervalom."""
+    tick_seconds > 0: plánovač (wave_tick pre každý sklad) beží v procese API s týmto intervalom; None = podľa
+    STOWMESH_TICK_SECONDS (U14: aj pri inom spúšťači ASGI než serve), bez nej vypnutý — s varovaním v logu."""
     off = {} if docs else dict(docs_url=None, redoc_url=None, openapi_url=None)
+    if tick_seconds is None:
+        tick_seconds = float(os.environ.get("STOWMESH_TICK_SECONDS", 0))
 
     @asynccontextmanager
     async def lifespan(app):
         sch = Scheduler(db, tick_seconds) if tick_seconds > 0 else None
         if sch:
             sch.start()
+        else:
+            log.warning("plánovač v procese API nebeží (STOWMESH_TICK_SECONDS = 0): opustené jazdy, vlny šablón, "
+                        "preplánovanie a dorezervovanie musí spúšťať niečo iné (wave_tick pre každý sklad)")
         try:
             yield
         finally:

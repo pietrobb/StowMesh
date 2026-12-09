@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -52,7 +54,7 @@ enum Stage { starting, disconnected, loggedOut, loggedIn }
 class Session extends ChangeNotifier {
   Session(this.store,
       {ApiClient Function(String server)? clientFactory,
-      this.idleLimit = const Duration(minutes: 30),
+      this.idleLimit = const Duration(minutes: 30), // until the server says otherwise
       DateTime Function()? clock})
       : _clientFactory = clientFactory ?? ((s) => ApiClient(s)),
         _clock = clock ?? DateTime.now;
@@ -60,8 +62,9 @@ class Session extends ChangeNotifier {
   final Store store;
   final ApiClient Function(String server) _clientFactory;
 
-  /// A shared device left alone this long logs the person out (the server ends such a session too).
-  final Duration idleLimit;
+  /// A shared device left alone this long logs the person out (the server ends such a session too). The server
+  /// sends its own limit at login; null = no limit.
+  Duration? idleLimit;
   final DateTime Function() _clock;
   DateTime? _lastActivity;
 
@@ -103,6 +106,8 @@ class Session extends ChangeNotifier {
     final server = await store.read('server');
     _deviceToken = await store.read('device_token');
     _sessionToken = await store.read('session_token');
+    final idle = int.tryParse(await store.read('idle_minutes') ?? '');
+    if (idle != null) idleLimit = idle > 0 ? Duration(minutes: idle) : null;
     if (server == null || _deviceToken == null) {
       _set(Stage.disconnected);
       return;
@@ -138,7 +143,11 @@ class Session extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
-    if (_sessionToken != null) await logout(); // end the session on the server too, not only on the device
+    final t = _sessionToken, client = api;
+    await _dropSession();
+    // end the session on the server too, but do not wait for it: without network the device would hang for the
+    // whole timeout (the session then expires on the server by itself)
+    if (t != null && client != null) unawaited(_endOnServer(client, t));
     await store.write('server', null);
     await store.write('device_token', null);
     _deviceToken = null;
@@ -150,21 +159,28 @@ class Session extends ChangeNotifier {
     final r = await api!.post('/v1/auth/login', token: _deviceToken!, body: {'login': login.trim(), 'pin': pin});
     _sessionToken = r['token'] as String;
     await store.write('session_token', _sessionToken);
+    final idle = r['idle_minutes'];
+    if (idle is int) {
+      idleLimit = idle > 0 ? Duration(minutes: idle) : null;
+      await store.write('idle_minutes', '$idle');
+    }
     await _loadMe();
     touch();
     _set(Stage.loggedIn);
   }
 
   Future<void> logout() async {
-    final t = _sessionToken;
+    final t = _sessionToken, client = api;
     await _dropSession();
     _set(Stage.loggedOut);
-    if (t != null) {
-      try {
-        await api!.post('/v1/auth/logout', token: t);
-      } on ApiException {
-        // the session expires on the server anyway
-      }
+    if (t != null && client != null) await _endOnServer(client, t);
+  }
+
+  static Future<void> _endOnServer(ApiClient client, String token) async {
+    try {
+      await client.post('/v1/auth/logout', token: token);
+    } on ApiException {
+      // the session expires on the server anyway
     }
   }
 
@@ -180,8 +196,8 @@ class Session extends ChangeNotifier {
   /// version without logging out. Without network nothing changes; an expired session goes to the login.
   Future<void> refresh() async {
     if (stage != Stage.loggedIn || _sessionToken == null) return;
-    final last = _lastActivity;
-    if (last != null && _clock().difference(last) > idleLimit) {
+    final last = _lastActivity, limit = idleLimit;
+    if (last != null && limit != null && _clock().difference(last) > limit) {
       await logout(); // back on a shared device after a long pause: the next person must log in
       return;
     }

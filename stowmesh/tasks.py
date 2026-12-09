@@ -79,6 +79,9 @@ SELECT a.*, s.location_id, le.effective_id, a.qty - a.picked_qty - a.short_qty A
     want_loc = want_eff = None
     if tag_code:
         tag = find_tag(c, parse_tag(c, tag_code))
+        if tag is not None and tag.warehouse_id != t.warehouse_id:      # U6: nálepka iného skladu ako pri M20
+            raise DomainError("wrong_location", "Naskenovaná nálepka patrí inému skladu",
+                              data={"task_id": t.id, "location_id": rows[0].location_id})
         if tag is not None:
             want_loc, want_eff = tag.id, effective(c, tag.id).effective_id
     elif location_id is not None:

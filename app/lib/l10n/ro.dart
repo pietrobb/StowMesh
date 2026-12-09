@@ -209,6 +209,7 @@ const Map<String, String> ro = {
   'common.cancel': 'Anulează',
   'common.ok': 'OK',
   'err.network': 'Serverul nu răspunde. Verifică Wi-Fi-ul și adresa serverului.',
+  'err.insecure_http': 'Această aplicație nu poate folosi o conexiune necriptată (http). Introduceți adresa serverului cu https.',
   'err.bad_login': 'Nume sau PIN greșit',
   'err.invalid_token': 'Tokenul dispozitivului nu este valid',
   'err.expired': 'Marfa de aici este expirată – nu o lua, comanda primește alt lot',

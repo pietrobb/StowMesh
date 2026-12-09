@@ -244,6 +244,16 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
     vychystané, zmena artikla na riadku alebo výdajka po vychystaní -> order.version.rejected, nič sa nezmení.
     Staršia alebo tá istá verzia (opakované doručenie) nič nezmení."""
     v = int(erp_version)
+    erp = c.scalar(f"SELECT erp_system_id FROM {S}.outbound_order WHERE id = %(o)s", {"o": order_id})
+    codes = sorted({code for _, code, _ in _doc_lines(lines)})
+    if erp is not None and codes:
+        p = {"e": erp}
+        known = set(c.column(f"SELECT erp_code FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s "
+                             f"AND erp_code IN ({in_list('c', codes, p)})", p))
+        if set(codes) - known:
+            # U7: map_item zamkne systém ERP pri neznámom kóde, upsert_item ho drží a premapovanie chce výdajku —
+            # poradie zámkov je preto systém ERP pred výdajkou
+            lock(c, "erp_system", erp, "Systém ERP")
     order = lock(c, "outbound_order", order_id, "Výdajka")
     if v <= order.erp_version:
         return {"order_id": order.id, "status": "stale" if v < order.erp_version else "already",

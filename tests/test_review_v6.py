@@ -417,14 +417,14 @@ def test_M7_refill_runs_after_step(world, monkeypatch):
 
     def boom(c, ctx, **kw):
         raise DomainError("bad_state", "výdajku medzitým zrušili")
-    monkeypatch.setitem(dom.INTERNAL, "refill", boom)
+    monkeypatch.setitem(dom.INTERNAL, "refill_order", boom)
     r = w.received_stock("V6M7", 2, to=L)
     monkeypatch.undo()
     assert r["refilled"] == [] and w.stock(L, iid) == (Decimal(2), Decimal(0))
     w.do("cancel_order", ctx=w.clerk_ctx, order_id=oid, reason="storno")
     with w.db.begin() as c:                                # zrušená výdajka sa už nedorezervuje
         c.allowed = dom._allowed(w.db, c)
-        assert dom.INTERNAL["refill"](c, w.boss_ctx, warehouse_id=w.wh, item_ids=[iid]) == {"refilled": []}
+        assert dom.outbound.refill(c, w.boss_ctx, warehouse_id=w.wh, item_ids=[iid]) == {"refilled": []}
     oid2, _, _ = _order(w, [("1", "V6M7", 1)], release=False)
     assert _status(w, "outbound_order", oid2) == "allocated"
     w.do("cancel_order", order_id=oid2, reason="koniec testu")
@@ -483,7 +483,7 @@ def test_M18_strict_bool_and_barcodes(world):
     assert r["status"] == "applied"
     it = _q(w, f"SELECT is_active, tag_tracked FROM {S}.item WHERE sku = 'V6M18'")[0]
     assert (bool(it.is_active), bool(it.tag_tracked)) == (False, True)
-    for i, bad in enumerate(({"is_active": "nie"}, {"barcodes": 5}, {"barcodes": ["12"]})):
+    for i, bad in enumerate(({"is_active": "nie"}, {"barcodes": 5})):      # krátky kód: U10 (test_review_v7)
         r = send("item", "upsert", f"V6M18B{i}", 1, {"sku": f"V6M18B{i}", "name": "Zlé", **bad})
         assert r["status"] == "rejected", bad
     _clean(w)
@@ -900,7 +900,7 @@ def test_M22_inbox_limits_and_hides_db_text(world, monkeypatch):
 
 ROOT = Path(__file__).resolve().parent.parent
 CODE = re.compile(r"(?<![\w/.-])([A-Z])(\d{1,2})(?![\w])")
-FAMILIES = set("ZBDWGPOKMREFNCLV")
+FAMILIES = set("ZBDWGPOKMREFNCLVU")
 NOT_CODES = {"M64", "E0", "C1"}                  # konštanta generátora, identifikátory symbológie čiarového kódu
 
 

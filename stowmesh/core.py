@@ -377,10 +377,12 @@ def effective(c, location_id):
 def goods_target(c, loc, wh):
     """M3: smie sem tovar bežným pohybom (príjem, zaskladnenie, presun, vrátenie z balíka, počiatočný stav)?
     Aktívna lokácia toho istého skladu; nie lokácia výpožičiek (tam iba požičanie) ani vozík (tam iba zber jazdy),
-    ani nálepka na nich. Vráti efektívnu lokáciu (pre nálepku jej rodiča)."""
+    ani nálepka na nich. Vráti efektívnu lokáciu (pre nálepku jej rodiča; U15: aj rodič musí byť aktívny)."""
     if not loc.is_active or loc.warehouse_id != wh:
         raise DomainError("bad_location", f"Lokácia {loc.code} nie je aktívna lokácia tohto skladu")
     eff = effective(c, loc.id)
+    if not eff.is_active:
+        raise DomainError("bad_location", f"Nálepka {loc.code} je na neaktívnej lokácii")
     if eff.effective_kind == "loan":
         raise DomainError("bad_location", f"{loc.code} je lokácia výpožičiek — tovar na ňu ide iba požičaním")
     if eff.effective_kind == "cart":
@@ -394,6 +396,25 @@ def setting(c, wh, name):
         return ov[(wh, name)]
     v = c.scalar(f"SELECT value FROM {S}.setting WHERE warehouse_id = %(w)s AND name = %(n)s", {"w": wh, "n": name})
     return v if v is not None else DEFAULTS[name]
+
+
+def bad_text(v):
+    """M12/U3: text, ktorý databáza neuloží — znak NUL (PostgreSQL) alebo osamotená polovica páru UTF-16 (napr. emoji
+    skrátené podľa dĺžky v UTF-16; do UTF-8 sa nezakóduje). Prejde aj kľúče a vnorené hodnoty.
+    Vráti popis chyby alebo None."""
+    if isinstance(v, str):
+        if "\x00" in v:
+            return "Text obsahuje znak NUL"
+        try:
+            v.encode("utf-8")
+        except UnicodeEncodeError:
+            return "Text obsahuje neplatný znak (osamotená polovica páru UTF-16)"
+        return None
+    if isinstance(v, dict):
+        return next((e for k, x in v.items() for e in (bad_text(k), bad_text(x)) if e), None)
+    if isinstance(v, (list, tuple)):
+        return next((e for x in v if (e := bad_text(x))), None)
+    return None
 
 
 def normalize_code(code):

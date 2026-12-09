@@ -22,6 +22,7 @@ def _target_tag(c, code, item_id, parent_id, wh):
         return one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": tid}, "Nálepka")
     if tag.tag_item_id != item_id:
         raise DomainError("wrong_item", f"Nálepka {code} patrí inému artiklu")
+    goods_target(c, tag, wh)            # U15: existujúca nálepka môže byť inde ako naskenovaná lokácia
     return tag
 
 

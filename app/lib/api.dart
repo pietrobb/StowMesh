@@ -69,6 +69,8 @@ class ApiClient {
     try {
       r = await call().timeout(timeout);
     } catch (e) {
+      // the platform forbids plain http (Android without cleartext permission): nothing was sent, not a network fault
+      if ('$e'.contains('Insecure HTTP is not allowed')) throw ApiException(0, 'insecure_http', '$e');
       throw ApiException(0, 'network', '$e');
     }
     Object? body;

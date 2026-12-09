@@ -61,8 +61,10 @@ def fetch(db, erp_system_id, *, limit=50, types=None, lease=LEASE):
             ids = in_list("g", give, q)
             c.execute(f"UPDATE {S}.outbox_message{mine} SET status = 'sent', attempts = attempts + 1, lease_token = %(tok)s, "
                       f"handed_at = COALESCE(handed_at, {now}), next_attempt_at = {LATER[c.dialect]} WHERE id IN ({ids})", q)
+            # U11: adaptér dostane iba správy s novým tokenom (riadok, ktorý UPDATE preskočil, nie)
             rows = c.all(f"SELECT id, message_type, aggregate_kind, aggregate_id, seq, payload, attempts, created_at, "
-                         f"idempotency_key, lease_token FROM {S}.outbox_message WHERE id IN ({ids}) ORDER BY id", q)
+                         f"idempotency_key, lease_token FROM {S}.outbox_message WHERE id IN ({ids}) "
+                         "AND lease_token = %(tok)s ORDER BY id", q)
     return {"messages": [{**r, "payload": _load(r.payload), "schema_version": SCHEMA_VERSION,
                           "idempotency_key": r.idempotency_key or str(r.id)} for r in rows],
             "dead": dead}

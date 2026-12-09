@@ -1,7 +1,7 @@
 """Umelý sklad (tools/synth.py): rovnaký seed = rovnaký sklad, vymyslené údaje majú správny tvar a scenár sa dá
 naplniť hromadne aj cez doménové príkazy na oboch databázach bez nálezu kontrolóra invariantov."""
 import json
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -104,12 +104,25 @@ def _morning_preview(db, dr):
             # ranná vlna sa odpracuje podľa pravidiel (E4: batch, spojenie, spoločné balíky); profil s klietkou
             # má vlnu už rozdelenú medzi skladníkov v _work_scope
             "wave": None if dr.w.profile.restricted_zones else dr.work_wave(),
-            "history": _history_places(db, dr.wh)}         # až po vlne (zber na vozík je v histórii)
+            "history": _history_places(db, dr)}            # až po vlne (zber na vozík je v histórii)
 
 
-def _history_places(db, wh):
+def _scenario_created(c, dr, day, tz):
+    """U16: created_at výdajok je skutočný čas behu testu (DB now()), na PG a MSSQL iný. Pre simuláciu sa (bez commitu)
+    nahradí časom zo scenára: hodina a minúta vzniku na dni simulácie, staršie dni scenára o toľko dní skôr."""
+    created = {o.doc: o.created for o in dr.sc.orders}
+    last = max(t.date() for t in created.values())
+    for r in c.all("SELECT id, erp_doc_no FROM stowmesh.outbound_order WHERE warehouse_id = %(w)s", {"w": dr.wh}):
+        t = created.get(r.erp_doc_no)
+        if t is not None:
+            at = datetime.combine(day - (last - t.date()), t.time(), tz)
+            c.execute("UPDATE stowmesh.outbound_order SET created_at = %(t)s WHERE id = %(i)s", {"t": at, "i": r.id})
+
+
+def _history_places(db, dr):
     """Simulácia na histórii po rannej vlne: simulácia aj kalibrácia berú miesto, odkiaľ sa tovar vzal z regálu — pri zbere
     na vozík (batch, spojenie) pohyb regál → vozík, nie pick z vozíka do balíka na triedení či spojení."""
+    wh = dr.wh
     with db.connect() as c:
         kind = dict((r.id, r.effective_kind) for r in c.all("SELECT id, effective_kind FROM stowmesh.location_effective"))
         last = c.scalar("SELECT MAX(occurred_at) FROM stowmesh.stock_movement WHERE kind = 'pick'")
@@ -120,16 +133,10 @@ def _history_places(db, wh):
             "AND le.effective_kind = 'cart'"))
         _, by_order, _ = picksim.day_tasks(c, wh, day)
         tasks = [t for ts in by_order.values() for t in ts]
-        # created_at výdajok je skutočný čas behu testu (DB now()); s hodinovým uvoľňovaním by výdajky vytvorené
-        # pred a po celej hodine padli do dvoch uvoľnení a PG a MSSQL by dali iný počet jázd — preto všetko naraz
-        sim = picksim.simulate_day(c, wh, day, release_every_min=0)
-        one = picksim.simulate_day(c, wh, day, rules=[{"name": "One by one", "pick": "discrete"}], release_every_min=0)
-        # regresia: výsledok nezávisí od času vytvorenia (polovica výdajok o 61 min neskôr; bez commitu)
-        c.execute("UPDATE stowmesh.outbound_order SET created_at = " +
-                  ("created_at + interval '61 minutes'" if c.dialect == "postgresql"
-                   else "DATEADD(minute, 61, created_at)") + " WHERE id / 2 * 2 = id")
-        moved = picksim.simulate_day(c, wh, day, release_every_min=0)
-        assert {k: moved[k] for k in ("runs", "meters", "work_s")} == {k: sim[k] for k in ("runs", "meters", "work_s")}
+        # hodinové uvoľňovanie (predvolené) podľa času vzniku zo scenára — na oboch databázach ten istý
+        _scenario_created(c, dr, day, picksim._tz(c, wh))
+        sim = picksim.simulate_day(c, wh, day)
+        one = picksim.simulate_day(c, wh, day, rules=[{"name": "One by one", "pick": "discrete"}])
         c.rollback()
         a = picksim.datetime.combine(day, picksim.time(0), picksim._tz(c, wh))
         stops = calibrate._stops(c, wh, a, a + timedelta(days=1))

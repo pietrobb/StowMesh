@@ -273,8 +273,8 @@ def refill_short(c, ctx, wh, item_ids):
     výdajkám, ktorým chýbala — neuvoľneným výdajkám v stave short, v poradí priorita, termín, vznik. Každá prejde
     bežným allocate. Artikel, ktorému aj potom niečo chýba, je vyčerpaný a ďalšie výdajky ho už nehľadajú.
     Nedodané po uvoľnení (Z36) je natrvalo, tie sa nedorezervujú.
-    M7: v príkaze sa iba zapamätá — run() dorezervuje po potvrdení hlavného kroku v samostatnej transakcii
-    (príkaz refill), takže súbežne zrušená výdajka hlavný krok nezhodí a výdajky sa zamykajú pred zásobou."""
+    M7: v príkaze sa iba zapamätá — run() dorezervuje po potvrdení hlavného kroku, U1: každú výdajku vo vlastnej
+    transakcii (refill_order); čo sa nepodarí, dorezervuje plánovač (wave_tick, refill_sweep_items)."""
     pending = getattr(c, "refills", None)
     if pending is not None:
         pending.setdefault(wh, set()).update(item_ids)
@@ -282,38 +282,55 @@ def refill_short(c, ctx, wh, item_ids):
     return refill(c, ctx, warehouse_id=wh, item_ids=item_ids)["refilled"]
 
 
-def refill(c, ctx, *, warehouse_id, item_ids):
-    """Dorezervovanie výdajok short pre artikle (samostatná transakcia po kroku, ktorý pridal použiteľnú zásobu)."""
-    wh = warehouse_id
+def refill_candidates(c, wh, item_ids):
+    """Výdajky short, ktorým chýba niektorý z artiklov, v poradí priorita, termín, vznik: [(order_id, {item_id})]."""
+    items = sorted(set(item_ids))
+    out = {}
+    for k in range(0, len(items), 1000):                 # SQL Server: najviac 2 100 parametrov v príkaze
+        p = {"wh": wh}
+        for r in c.all(f"SELECT o.id, o.priority, o.due_at, l.item_id FROM {S}.outbound_order o "
+                       f"JOIN {S}.outbound_line l ON l.order_id = o.id WHERE o.warehouse_id = %(wh)s "
+                       f"AND o.status = 'short' AND l.status = 'short' "
+                       f"AND l.item_id IN ({in_list('i', items[k:k + 1000], p)})", p):
+            out.setdefault((-r.priority, r.due_at is None, r.due_at or 0, r.id), set()).add(r.item_id)
+    return [(key[3], its) for key, its in sorted(out.items())]
+
+
+def refill_order(c, ctx, *, order_id, item_ids):
+    """Dorezervovanie jednej výdajky short (U1: vlastná transakcia; U8: zámok výdajky pred zásobou).
+    Vráti refilled (výdajka, ak niečo dostala) a exhausted = artikle, ktorým ani potom niečo chýba — ďalšie
+    výdajky ich už nehľadajú."""
+    if lock(c, "outbound_order", order_id, "Výdajka").status != "short":
+        return {"refilled": None, "exhausted": []}   # medzitým ju zrušili alebo rezervovali
+    res = allocate(c, ctx, order_id=order_id)
+    by_line = {r["line_id"]: r for r in res["lines"]}
     items = set(item_ids)
-    if not items:
-        return {"refilled": []}
-    p = {"wh": wh}
-    orders = c.all(f"SELECT o.id, o.priority, o.due_at FROM {S}.outbound_order o WHERE o.warehouse_id = %(wh)s "
-                   f"AND o.status = 'short' AND EXISTS (SELECT 1 FROM {S}.outbound_line l WHERE l.order_id = o.id "
-                   f"AND l.status = 'short' AND l.item_id IN ({in_list('i', sorted(items), p)}))", p)
-    orders.sort(key=lambda o: (-o.priority, o.due_at is None, o.due_at or 0, o.id))
+    exhausted = {ln.item_id for ln in c.all(f"SELECT id, item_id FROM {S}.outbound_line WHERE order_id = %(o)s",
+                                            {"o": order_id})
+                 if ln.item_id in items and by_line.get(ln.id, {}).get("missing", 0) > 0}
+    got = any(r["allocated"] for r in res["lines"])
+    return {"refilled": {"order_id": order_id, "status": res["status"]} if got else None,
+            "exhausted": sorted(exhausted)}
+
+
+def refill(c, ctx, *, warehouse_id, item_ids):
+    """Dorezervovanie v jednej transakcii (volajúci mimo run(), napr. hromadné nástroje). U8: všetky kandidátske
+    výdajky sa zamknú podľa id skôr, než sa zamkne prvá zásoba."""
+    items = set(item_ids)
+    cands = refill_candidates(c, warehouse_id, items) if items else []
+    lock_ids(c, "outbound_order", sorted(oid for oid, _ in cands))
     done = []
-    for o in orders:
-        if not items:
-            break
-        lines = c.all(f"SELECT item_id FROM {S}.outbound_line WHERE order_id = %(o)s AND status = 'short'",
-                      {"o": o.id})
-        if not items & {ln.item_id for ln in lines}:
+    for oid, its in cands:
+        if not items & its:
             continue
-        if lock(c, "outbound_order", o.id, "Výdajka").status != "short":
-            continue                        # medzitým ju zrušili alebo rezervovali — nie je čo dorezervovať
-        res = allocate(c, ctx, order_id=o.id)
-        by_line = {r["line_id"]: r for r in res["lines"]}
-        for ln in c.all(f"SELECT id, item_id FROM {S}.outbound_line WHERE order_id = %(o)s", {"o": o.id}):
-            if ln.item_id in items and by_line.get(ln.id, {}).get("missing", 0) > 0:
-                items.discard(ln.item_id)
-        if any(r["allocated"] for r in res["lines"]):
-            done.append({"order_id": o.id, "status": res["status"]})
+        res = refill_order(c, ctx, order_id=oid, item_ids=sorted(items & its))
+        items -= set(res["exhausted"])
+        if res["refilled"]:
+            done.append(res["refilled"])
     return {"refilled": done}
 
 
-INTERNAL = ("refill",)               # dorezervovanie po kroku (run), nie v API
+INTERNAL = ("refill_order",)         # dorezervovanie po kroku a v plánovači (run), nie v API
 
 
 def release(c, ctx, *, order_id):
@@ -418,8 +435,40 @@ def pick(c, ctx, *, task_id, qty, parcel_id, location_id=None, tag_code=None, en
     """Sken vychystania úlohy: z rezervovanej zásoby do balíka (05, časť 7). location_id / tag_code = kde
     skladník naozaj berie (bez nich prvé miesto úlohy v poradí trasy). Skladník smie brať aj odinakiaľ:
     tá istá lokácia regálu, iná nálepka -> výmena rezervácií bez zámku cudzej výdajky (Z31);
-    iná lokácia s voľným tovarom -> presun vlastnej rezervácie (Z17); inak čaká na preplánovanie (Z38)."""
+    iná lokácia s voľným tovarom -> presun vlastnej rezervácie (Z17); inak čaká na preplánovanie (Z38).
+    U5: na lokácii, kde má úloha viac rezervácií (dve dávky, výmeny), sa jeden sken rozdelí na ne."""
     q = quantity(qty)
+    parts = _split_at_location(c, task_id, q, location_id) if location_id is not None and tag_code is None else []
+    if len(parts) < 2:
+        return _pick_one(c, ctx, task_id=task_id, q=q, parcel_id=parcel_id, location_id=location_id,
+                         tag_code=tag_code, entry_method=entry_method)
+    out, ids = None, []
+    for part in parts:
+        out = _pick_one(c, ctx, task_id=task_id, q=part, parcel_id=parcel_id, location_id=location_id,
+                        tag_code=None, entry_method=entry_method)
+        ids.append(out["allocation_id"])
+    return {**out, "allocation_ids": ids}
+
+
+def _split_at_location(c, task_id, q, location_id):
+    """U5: množstvá po rezerváciách úlohy na naskenovanej lokácii, keď ho žiadna sama nepokryje, ale spolu áno
+    (inak [] — bežný krok s jednou rezerváciou, prípadne výmena alebo presun)."""
+    rest = [r.rest for r in c.all(
+        f"SELECT a.qty - a.picked_qty - a.short_qty AS rest FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
+        "WHERE a.task_id = %(t)s AND a.status = 'open' AND s.location_id = %(l)s ORDER BY a.id",
+        {"t": task_id, "l": location_id})]
+    if not rest or max(rest) >= q or sum(rest) < q:
+        return []
+    parts, left = [], q
+    for r in sorted(rest, reverse=True):
+        if left <= 0:
+            break
+        parts.append(min(r, left))
+        left -= parts[-1]
+    return parts
+
+
+def _pick_one(c, ctx, *, task_id, q, parcel_id, location_id, tag_code, entry_method):
     task, a0 = task_allocation(c, task_id, qty=q, location_id=location_id, tag_code=tag_code)
     p0, stock_order = shipments.parcel_for(c, parcel_id, a0.order_id)
     if p0.status != "open":
