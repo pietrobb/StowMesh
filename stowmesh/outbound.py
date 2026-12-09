@@ -283,14 +283,14 @@ def refill_short(c, ctx, wh, item_ids):
 
 
 def refill_candidates(c, wh, item_ids):
-    """Výdajky short, ktorým chýba niektorý z artiklov, v poradí priorita, termín, vznik: [(order_id, {item_id})]."""
+    """Výdajky short, ktorým chýba niektorý z artiklov (riadok short, alebo open po príchode artikla z ERP), v poradí priorita, termín, vznik: [(order_id, {item_id})]."""
     items = sorted(set(item_ids))
     out = {}
     for k in range(0, len(items), 1000):                 # SQL Server: najviac 2 100 parametrov v príkaze
         p = {"wh": wh}
         for r in c.all(f"SELECT o.id, o.priority, o.due_at, l.item_id FROM {S}.outbound_order o "
                        f"JOIN {S}.outbound_line l ON l.order_id = o.id WHERE o.warehouse_id = %(wh)s "
-                       f"AND o.status = 'short' AND l.status = 'short' "
+                       f"AND o.status = 'short' AND l.status IN ('open', 'short') "
                        f"AND l.item_id IN ({in_list('i', items[k:k + 1000], p)})", p):
             out.setdefault((-r.priority, r.due_at is None, r.due_at or 0, r.id), set()).add(r.item_id)
     return [(key[3], its) for key, its in sorted(out.items())]
@@ -443,9 +443,9 @@ def pick(c, ctx, *, task_id, qty, parcel_id, location_id=None, tag_code=None, en
         return _pick_one(c, ctx, task_id=task_id, q=q, parcel_id=parcel_id, location_id=location_id,
                          tag_code=tag_code, entry_method=entry_method)
     out, ids = None, []
-    for part in parts:
+    for i, part in enumerate(parts):     # Y11: signál ručného zadania a prepočet raz za fyzický sken (pri poslednej)
         out = _pick_one(c, ctx, task_id=task_id, q=part, parcel_id=parcel_id, location_id=location_id,
-                        tag_code=None, entry_method=entry_method)
+                        tag_code=None, entry_method=entry_method, once=i == len(parts) - 1)
         ids.append(out["allocation_id"])
     return {**out, "allocation_ids": ids}
 
@@ -468,7 +468,7 @@ def _split_at_location(c, task_id, q, location_id):
     return parts
 
 
-def _pick_one(c, ctx, *, task_id, q, parcel_id, location_id, tag_code, entry_method):
+def _pick_one(c, ctx, *, task_id, q, parcel_id, location_id, tag_code, entry_method, once=True):
     task, a0 = task_allocation(c, task_id, qty=q, location_id=location_id, tag_code=tag_code)
     p0, stock_order = shipments.parcel_for(c, parcel_id, a0.order_id)
     if p0.status != "open":
@@ -549,7 +549,7 @@ def _pick_one(c, ctx, *, task_id, q, parcel_id, location_id, tag_code, entry_met
     move(c, ctx, "pick", src.warehouse_id, src.item_id, src.lot_id, q, from_location_id=src.location_id,
          to_parcel_id=parcel_id, allocation_id=a.id, outbound_line_id=line.id, task_id=task.id, stock_from_id=src.id,
          stock_to_id=to_id, entry_method=entry_method)
-    if entry_method == "manual":
+    if entry_method == "manual" and once:
         signal(c, ctx, src.warehouse_id, eff_scan.effective_id, src.item_id, "manual_entry", note="pick")
     order_status = _order_progress(c, ctx, order)
 
@@ -563,7 +563,7 @@ def _pick_one(c, ctx, *, task_id, q, parcel_id, location_id, tag_code, entry_met
     # R11: náhoda z ID kroku — rovnaký krok (aj opakovaný) rozhodne rovnako a synth s rovnakým seedom
     # dá rovnaký priebeh; krok bez ID (mimo čítačky) losuje
     roll = ctx.client_step_id.int % 100 if ctx.client_step_id is not None else random.random() * 100
-    if pct > 0 and roll < pct:
+    if once and pct > 0 and roll < pct:
         task = _pick_count(c, ctx, src.warehouse_id, eff_scan.effective_id)
         if task:
             out["count_task"] = task

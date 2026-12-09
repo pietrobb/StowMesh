@@ -48,7 +48,7 @@ class _ConnectScreenState extends State<ConnectScreen> with ScanListener {
     _server.text = link.server;
     _token.text = link.token;
     // a code with plain http only fills the fields: the person sees the warning and connects with the button
-    if (ApiClient.normalizeBaseUrl(link.server).startsWith('http://')) {
+    if (ApiClient.isPlainHttp(link.server)) {
       setState(() => _error = null);
       return;
     }
@@ -182,7 +182,7 @@ class _ConnectScreenState extends State<ConnectScreen> with ScanListener {
                 ValueListenableBuilder<TextEditingValue>(
                   valueListenable: _server,
                   builder: (context, v, _) => v.text.trim().isNotEmpty &&
-                          ApiClient.normalizeBaseUrl(v.text).startsWith('http://')
+                          ApiClient.isPlainHttp(v.text)
                       ? Padding(
                           padding: const EdgeInsets.only(top: 8),
                           child: Row(

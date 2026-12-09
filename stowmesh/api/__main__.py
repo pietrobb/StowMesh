@@ -63,10 +63,7 @@ def main():
             import uvicorn
             from .app import create_app
             logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-            uvicorn.run(create_app(db, session_hours=float(os.environ.get("STOWMESH_SESSION_HOURS", 24)),
-                                   idle_minutes=int(os.environ.get("STOWMESH_IDLE_MINUTES", 30)),
-                                   docs=a.docs, tick_seconds=a.tick_seconds),
-                        host=a.host, port=a.port)
+            uvicorn.run(create_app(db, docs=a.docs, tick_seconds=a.tick_seconds), host=a.host, port=a.port)
         elif a.cmd == "device":
             auth.register_device(db, a.code, a.kind)
             token = auth.issue_token(db, a.code)

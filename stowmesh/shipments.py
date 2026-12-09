@@ -132,8 +132,8 @@ def ship_shipment(c, ctx, *, shipment_id, tracking=None, carrier_doc_no=None):
     """Zásielka odchádza celá naraz (handling_unit, parcel; pri pick tiež možné): všetky jej výdajky musia byť
     odovzdané do ERP (alebo zrušené). Tovar opustí sklad z vlastných balíkov výdajok aj zo spoločných balíkov
     zásielky; carrier_doc_no = doklad prepravcu, tracking = {parcel_id: číslo zásielky}."""
-    from .dispatch import ship_parcels
-    tracking = {int(k): str(v) for k, v in (tracking or {}).items()}
+    from .dispatch import ship_parcels, tracking_numbers
+    tracking = tracking_numbers(tracking)
     one(c, f"SELECT id FROM {S}.shipment WHERE id = %(s)s", {"s": shipment_id}, f"Zásielka {shipment_id}")
     oids = c.column(f"SELECT id FROM {S}.outbound_order WHERE shipment_id = %(s)s ORDER BY id", {"s": shipment_id})
     orders = lock_ids(c, "outbound_order", oids)

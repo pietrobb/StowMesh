@@ -149,9 +149,11 @@ SELECT i.id FROM {S}.stock_issue i
     # U1: neuvoľnená výdajka short, hoci jej artikel leží voľný a rezervovateľný dlhšie ako 30 min — dorezervovanie
     # po kroku sa stratilo a plánovač (wave_tick) ho nedorobil. Dávky s dátumom spotreby sa nekontrolujú
     # (minimálna trvanlivosť je nastavenie skladu), ani miesta s otvoreným odpisom alebo „Nenašiel som“.
+    # Y14: zásoba uvoľnená uzavretím kontroly „Nenašiel som“ čaká 30 min od uzavretia. Lokácia znova aktivovaná
+    # mimo domény (nemá čas zmeny) sa môže ohlásiť skôr — do najbližšieho ticku plánovača.
     "12_short_refill_stale": {d: f"""
 SELECT DISTINCT o.id FROM {S}.outbound_order o
-  JOIN {S}.outbound_line l ON l.order_id = o.id AND l.status = 'short'
+  JOIN {S}.outbound_line l ON l.order_id = o.id AND l.status IN ('open', 'short')
   JOIN {S}.stock st ON st.item_id = l.item_id AND st.warehouse_id = o.warehouse_id
   JOIN {S}.lot lt ON lt.id = st.lot_id
   JOIN {S}.location_effective le ON le.id = st.location_id
@@ -161,6 +163,8 @@ SELECT DISTINCT o.id FROM {S}.outbound_order o
    AND st.updated_at < {limit} AND (lt.erp_confirmed_at IS NULL OR lt.erp_confirmed_at < {limit})
    AND NOT EXISTS (SELECT 1 FROM {S}.stock_check sc WHERE sc.location_id = le.effective_id
                      AND sc.item_id = st.item_id AND sc.status = 'open' AND sc.reason = 'not_found')
+   AND NOT EXISTS (SELECT 1 FROM {S}.stock_check sc WHERE sc.location_id = le.effective_id
+                     AND sc.item_id = st.item_id AND sc.closed_at >= {limit})
    AND NOT EXISTS (SELECT 1 FROM {S}.replan_request r WHERE r.status = 'open' AND r.writeoff_qty > 0
                      AND r.location_id = st.location_id AND r.item_id = st.item_id)"""
         for d, limit in (("postgresql", "now() - interval '30 minutes'"),

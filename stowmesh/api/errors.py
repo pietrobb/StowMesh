@@ -24,7 +24,7 @@ log = logging.getLogger("stowmesh.api")
 INVALID = {"bad_qty", "bad_kind", "bad_mode", "bad_reason", "bad_scope", "bad_sscc", "bad_tag", "reason_required",
            "item_required", "tag_required", "device_required", "step_required", "bad_rules", "bad_setting",
            "bad_template", "bad_cart", "bad_space", "bad_payload", "bad_wave", "cart_required",
-           "warehouse_required", "location_required", "invalid_request", "order_required"}
+           "warehouse_required", "location_required", "invalid_request", "order_required", "invalid_value"}
 STATUS = {"forbidden": 403, "not_found": 404}
 
 
@@ -45,7 +45,9 @@ def _body(code, message, **extra):
 MAX_BODY = 16 * 1024 * 1024        # M22: telo požiadavky najviac 16 MB (najväčšie je import priestoru)
 OPEN_BODY = 64 * 1024              # U17: väčšie telo sa číta až po overení tokenu (inak zahltenie bez prihlásenia)
 MAX_QUERY_PARAMS = 200
-_ESCAPE = re.compile(rb"\\u(?:0000|[dD][89a-fA-F][0-9a-fA-F]{2})")
+# \u0000 a \uD800–\uDFFF v JSON aj surové bajty polovice páru (CESU-8; json.loads ich prepustí cez surrogatepass) —
+# Y13: obe podoby dostanú ten istý kód invalid_value
+_ESCAPE = re.compile(rb"\\u(?:0000|[dD][89a-fA-F][0-9a-fA-F]{2})|\xed[\xa0-\xbf]")
 
 
 class InputGuard:
@@ -75,7 +77,13 @@ class InputGuard:
             if size > self.max_body:
                 return await self._reject(scope, receive, send, 413, "too_large", f"Telo požiadavky má viac ako {self.max_body} B")
             if size > OPEN_BODY and not verified:
-                if not await run_in_threadpool(_token_ok, scope):
+                try:
+                    ok = await run_in_threadpool(_token_ok, scope)
+                except Overloaded:                     # Y8: ako v koncových bodoch — 503 s Retry-After, nie 500
+                    log.warning("preťažené: %s %s", scope.get("method"), scope.get("path"))
+                    return await self._reject(scope, receive, send, 503, "overloaded",
+                                              "Server je preťažený, skúste znova o chvíľu", {"Retry-After": "1"})
+                if not ok:
                     return await self._reject(scope, receive, send, 401, "invalid_token",
                                               "Neplatný alebo expirovaný token")
                 verified = True
@@ -85,12 +93,7 @@ class InputGuard:
         if b"\x00" in body:
             return await self._reject(scope, receive, send, 422, "invalid_value", "Požiadavka obsahuje znak NUL")
         if _ESCAPE.search(body):                       # U3: \u0000 alebo \uD800–\uDFFF v JSON — overí sa text
-            try:
-                problem = bad_text(json.loads(body))
-            except ValueError:                         # nie je JSON: odpovie koncový bod
-                problem = None
-            except RecursionError:
-                problem = "JSON je príliš hlboko vnorený"
+            problem = await run_in_threadpool(_body_problem, body)    # Y7: veľké telo neblokuje slučku udalostí
             if problem:
                 return await self._reject(scope, receive, send, 422, "invalid_value", problem)
 
@@ -99,8 +102,17 @@ class InputGuard:
         return await self.app(scope, replay, send)
 
     @staticmethod
-    async def _reject(scope, receive, send, status, code, message):
-        await JSONResponse(_body(code, message), status_code=status)(scope, receive, send)
+    async def _reject(scope, receive, send, status, code, message, headers=None):
+        await JSONResponse(_body(code, message), status_code=status, headers=headers)(scope, receive, send)
+
+
+def _body_problem(body):
+    try:
+        return bad_text(json.loads(body))
+    except ValueError:                                 # nie je JSON: odpovie koncový bod
+        return None
+    except RecursionError:
+        return "JSON je príliš hlboko vnorený"
 
 
 def _token_ok(scope):

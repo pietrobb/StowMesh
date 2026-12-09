@@ -802,7 +802,7 @@ def refill_ready_items(c, wh):
     from .outbound import _candidates
     items = c.column(f"SELECT DISTINCT l.item_id FROM {S}.outbound_line l JOIN {S}.outbound_order o "
                      f"ON o.id = l.order_id WHERE o.warehouse_id = %(w)s AND o.status = 'short' "
-                     f"AND l.status = 'short' ORDER BY l.item_id", {"w": wh})
+                     f"AND l.status IN ('open', 'short') ORDER BY l.item_id", {"w": wh})
     ready = set()
     for k in range(0, len(items), 1000):              # SQL Server: najviac 2 100 parametrov v príkaze
         ready |= set(_candidates(c, wh, items[k:k + 1000]))
@@ -810,9 +810,10 @@ def refill_ready_items(c, wh):
 
 
 def wave_tick(db, ctx, *, warehouse_id, now=None):
-    """Plánovač (každú minútu ho volá stowmesh/scheduler.py v procese API): opustené jazdy späť do zásobníka, uvoľnenie vĺn šablón v čase,
-    pri počte a podľa odvozov prepravcov a nespracované požiadavky na preplánovanie. Každá časť je vlastná
-    transakcia — chyba jednej šablóny ostatné nezastaví a je vo výsledku (errors).
+    """Plánovač (každú minútu ho volá stowmesh/scheduler.py v procese API), v tomto poradí: opustené jazdy späť
+    do zásobníka, nespracované požiadavky na preplánovanie, dorezervovanie, uvoľnenie vĺn šablón v čase, pri počte
+    a podľa odvozov prepravcov. Každá časť je vlastná transakcia — chyba jednej ostatné nezastaví a je vo
+    výsledku (errors).
     U1: výdajky short, pre ktorých artikle je rezervovateľná zásoba, dorezervuje (dorezervovanie po kroku sa mohlo
     stratiť pádom medzi transakciami, alebo zásobu uvoľnilo storno inej výdajky).
     now = čas pre skúšku (inak čas databázy)."""
@@ -841,15 +842,22 @@ def wave_tick(db, ctx, *, warehouse_id, now=None):
                  else "DATEADD(minute, -%(m)s, SYSDATETIMEOFFSET())")
         replans = c.column(f"SELECT id FROM {S}.replan_request WHERE warehouse_id = %(w)s AND status = 'open' "
                            f"AND created_at < {since} ORDER BY id", {"w": wh, "m": REPLAN_SWEEP_MIN})
-        ready = refill_ready_items(c, wh)
-    out["refilled"] = refill_items(db, side, wh, ready, out["errors"])
+    # Y4: najprv preplánovanie — uvoľnená výdajka, ktorej chýba rezervácia, má prednosť pred dorezervovaním
+    # neuvoľnených výdajok (inak by voľný tovar vzala výdajka s nižšou prioritou a uvoľnená skončila s mankom)
+    for rid in replans:
+        if part("process_replan", request_id=rid) is not None:
+            out["replans"].append(rid)
+    try:                                  # Y3: dorezervovanie je tiež len časť — chyba nezastaví šablóny
+        with db.connect() as c:
+            ready = refill_ready_items(c, wh)
+        out["refilled"] = refill_items(db, side, wh, ready, out["errors"])
+    except Exception as e:  # noqa: BLE001
+        log.exception("plánovač: sklad %s, dorezervovanie", wh)
+        out["errors"].append({"step": "refill", "id": wh, "code": getattr(e, "code", "internal"), "message": str(e)})
     for tid in templates:
         res = part("tick_template", warehouse_id=wh, template_id=tid, now=now)
         if res:
             out["released"] += res["released"]
-    for rid in replans:
-        if part("process_replan", request_id=rid) is not None:
-            out["replans"].append(rid)
     return out
 
 

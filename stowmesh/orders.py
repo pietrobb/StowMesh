@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from .core import (S, DomainError, emit, in_list, insert, lock, lock_ids, lock_open, lock_stock, new_status, normalize_code,
                    quantity, set_status, sets, shrink_allocation, change_allocated)
-from .outbound import _allocate_lines, _order_progress, _settle_line, plan_candidates, plan_ids
+from .outbound import _allocate_lines, _order_progress, _settle_line, plan_candidates, plan_ids, refill_short
 from .tasks import settle
 
 COMMANDS = ("create_inbound_order", "create_outbound_order", "change_outbound_order")
@@ -46,7 +46,8 @@ REMAP = {"inbound_order": ("expected", "receiving", "received"), "outbound_order
 
 def remap_error_lines(c, ctx, erp_system_id, code):
     """K7: riadky otvorených dokladov s kódom, ktorý sklad nepoznal (error), sa priradia, keď artikel príde;
-    ERP dostane order.ack s novým stavom riadkov. Výdajka po rezervácii prejde do short — riadok čaká na allocate."""
+    ERP dostane order.ack s novým stavom riadkov. Výdajka po rezervácii prejde do short — riadok open dorezervuje
+    krok po potvrdení, príjem artikla alebo plánovač (Y1)."""
     item_id, err = map_item(c, erp_system_id, code)
     if err:
         return []
@@ -69,6 +70,7 @@ def remap_error_lines(c, ctx, erp_system_id, code):
                                extra={"item_id": item_id, "error_text": None})
             if table == "outbound_order" and order.status != "new":
                 _order_progress(c, ctx, order)
+                refill_short(c, ctx, order.warehouse_id, [item_id])    # Y1: riadok open čaká na dorezervovanie
             lines = c.all(f"SELECT id AS line_id, erp_line_id, erp_item_code, status, error_text FROM {S}.{lt} "
                           "WHERE order_id = %(o)s ORDER BY line_no", {"o": oid})
             emit(c, erp_system_id, "order.ack", table, oid, {"erp_doc_id": order.erp_doc_id,

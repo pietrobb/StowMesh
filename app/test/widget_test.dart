@@ -36,6 +36,13 @@ void main() {
     expect(ApiClient.normalizeBaseUrl('http://10.0.0.5:8080'), 'http://10.0.0.5:8080');
     expect(ApiClient.normalizeBaseUrl('https://wms.example.com'), 'https://wms.example.com');
     expect(ApiClient.normalizeBaseUrl('https://example.com/stowmesh/'), 'https://example.com/stowmesh');
+    // Y9: plain http is recognised in any letter case
+    for (final u in ['http://x', 'HTTP://x', 'Http://10.0.0.5:8080/']) {
+      expect(ApiClient.isPlainHttp(u), isTrue, reason: u);
+    }
+    for (final u in ['https://x', 'HTTPS://x', 'x:8080']) {
+      expect(ApiClient.isPlainHttp(u), isFalse, reason: u);
+    }
   });
 
   test('server errors: Slovak keeps the exact server message, other languages get the code translated', () {

@@ -398,22 +398,28 @@ def setting(c, wh, name):
     return v if v is not None else DEFAULTS[name]
 
 
+MAX_DEPTH = 64           # Y6: vnorenie JSON (rekurzívne spracovanie by pri ~1 000 úrovniach spadlo — 500)
+
+
 def bad_text(v):
     """M12/U3: text, ktorý databáza neuloží — znak NUL (PostgreSQL) alebo osamotená polovica páru UTF-16 (napr. emoji
-    skrátené podľa dĺžky v UTF-16; do UTF-8 sa nezakóduje). Prejde aj kľúče a vnorené hodnoty.
-    Vráti popis chyby alebo None."""
-    if isinstance(v, str):
-        if "\x00" in v:
-            return "Text obsahuje znak NUL"
-        try:
-            v.encode("utf-8")
-        except UnicodeEncodeError:
-            return "Text obsahuje neplatný znak (osamotená polovica páru UTF-16)"
-        return None
-    if isinstance(v, dict):
-        return next((e for k, x in v.items() for e in (bad_text(k), bad_text(x)) if e), None)
-    if isinstance(v, (list, tuple)):
-        return next((e for x in v if (e := bad_text(x))), None)
+    skrátené podľa dĺžky v UTF-16; do UTF-8 sa nezakóduje). Prejde aj kľúče a vnorené hodnoty (bez rekurzie);
+    Y6: vnorenie nad MAX_DEPTH je tiež chyba. Vráti popis chyby alebo None."""
+    stack = [(v, 0)]
+    while stack:
+        x, depth = stack.pop()
+        if isinstance(x, str):
+            if "\x00" in x:
+                return "Text obsahuje znak NUL"
+            try:
+                x.encode("utf-8")
+            except UnicodeEncodeError:
+                return "Text obsahuje neplatný znak (osamotená polovica páru UTF-16)"
+        elif isinstance(x, (dict, list, tuple)):
+            if depth >= MAX_DEPTH:
+                return f"Údaje sú vnorené hlbšie ako {MAX_DEPTH} úrovní"
+            items = [y for kv in x.items() for y in kv] if isinstance(x, dict) else x
+            stack.extend((y, depth + 1) for y in reversed(items))
     return None
 
 

@@ -13,6 +13,26 @@ from .orders import release_allocations
 COMMANDS = ("close_parcel", "reopen_parcel", "cancel_parcel", "pack_order", "ship_order", "cancel_order", "unpick")
 
 PARCEL_WORK = ("released", "picking", "picked")     # balíky sa menia, kým výdajka nie je odovzdaná do ERP
+TRACKING_MAX = 64                                   # parcel.tracking_no
+
+
+def tracking_numbers(tracking):
+    """tracking = {parcel_id: číslo zásielky} (z JSON aj s kľúčom ako textom). Y2: zlý tvar je invalid_value (422)."""
+    if tracking is None:
+        return {}
+    if not isinstance(tracking, dict):
+        raise DomainError("invalid_value", "Čísla zásielok sa posielajú ako {balík: číslo}")
+    out = {}
+    for k, v in tracking.items():
+        try:
+            pid = int(k)
+        except (TypeError, ValueError):
+            raise DomainError("invalid_value", f"Balík {k!r} nie je číslo") from None
+        no = v.strip() if isinstance(v, str) else ""
+        if not 1 <= len(no) <= TRACKING_MAX:
+            raise DomainError("invalid_value", f"Číslo zásielky balíka {pid} má 1–{TRACKING_MAX} znakov")
+        out[pid] = no
+    return out
 
 
 def _parcel_orders(c, parcel_id, states, what):
@@ -108,7 +128,7 @@ def ship_order(c, ctx, *, order_id, tracking=None):
     """Prepravca prevzal balíky: tovar opustí sklad (pohyb ship z každého riadku zásoby v balíku), balíky aj
     výdajka sú odoslané. tracking = {parcel_id: číslo zásielky} (voliteľné). Výdajka zásielky, ktorá odchádza
     celá naraz (handling_unit, parcel), sa odosiela so zásielkou (shipments.ship_shipment)."""
-    tracking = {int(k): str(v) for k, v in (tracking or {}).items()}
+    tracking = tracking_numbers(tracking)
     order = lock(c, "outbound_order", order_id, "Výdajka")
     if order.status != "confirmed":
         raise DomainError("bad_state", f"Odoslať sa dá odovzdaná výdajka (je {order.status})")

@@ -5,6 +5,7 @@ zo zásobníka Database. Keď sú všetky spojenia obsadené dlhšie ako pool_ti
 Popis API: /docs (skúšanie požiadaviek) a /openapi.json — iba s docs=True (serve --docs).
 """
 import logging
+import math
 import os
 import time
 from contextlib import asynccontextmanager
@@ -17,14 +18,26 @@ from . import auth, commands, documents, erp, errors, history, loans, reads, wav
 log = logging.getLogger("stowmesh.api")
 
 
-def create_app(db, *, session_hours=24, idle_minutes=30, docs=False, tick_seconds=None):
+def _env_number(name, value, default, kind=float, upper=None):
+    """Hodnota parametra, inak premennej prostredia (Y10: aj pri inom spúšťači ASGI než serve), inak default.
+    Nekonečno, záporná hodnota alebo nad upper = chyba pri štarte, nie tiché zlyhanie neskôr."""
+    if value is None:
+        value = kind(os.environ.get(name, default))
+    if not math.isfinite(value) or value < 0 or (upper is not None and value > upper):
+        raise ValueError(f"{name} = {value}: povolené je 0 až {upper if upper is not None else 'konečné číslo'}")
+    return value
+
+
+def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_seconds=None):
     """docs=True: /docs, /redoc a /openapi.json (M22: predvolene vypnuté — server býva dostupný zvonka).
     idle_minutes > 0: relácia bez požiadavky dlhšie vyprší (M15: zdieľaná čítačka); session_hours = najdlhšia relácia.
-    tick_seconds > 0: plánovač (wave_tick pre každý sklad) beží v procese API s týmto intervalom; None = podľa
-    STOWMESH_TICK_SECONDS (U14: aj pri inom spúšťači ASGI než serve), bez nej vypnutý — s varovaním v logu."""
+    tick_seconds > 0: plánovač (wave_tick pre každý sklad) beží v procese API s týmto intervalom; bez neho vypnutý —
+    s varovaním v logu. Parameter None = premenná prostredia STOWMESH_SESSION_HOURS (24), STOWMESH_IDLE_MINUTES
+    (30), STOWMESH_TICK_SECONDS (0) (U14, Y10: aj pri inom spúšťači ASGI než serve)."""
     off = {} if docs else dict(docs_url=None, redoc_url=None, openapi_url=None)
-    if tick_seconds is None:
-        tick_seconds = float(os.environ.get("STOWMESH_TICK_SECONDS", 0))
+    session_hours = _env_number("STOWMESH_SESSION_HOURS", session_hours, 24, upper=24 * 366)
+    idle_minutes = _env_number("STOWMESH_IDLE_MINUTES", idle_minutes, 30, kind=int, upper=60 * 24 * 366)
+    tick_seconds = _env_number("STOWMESH_TICK_SECONDS", tick_seconds, 0, upper=86400)
 
     @asynccontextmanager
     async def lifespan(app):

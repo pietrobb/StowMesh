@@ -1,4 +1,6 @@
 """Kmeňové dáta artikla z ERP (inbox doc_kind 'item'): založenie alebo zmena artikla a jeho kódu v ERP."""
+import re
+
 from .core import MEASURE_MAX, NOW, S, DomainError, in_list, insert, lock, normalize_code, quantity
 
 from .orders import remap_error_lines
@@ -68,7 +70,7 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
     given = sorted({str(b).strip() for b in barcodes or () if str(b).strip()})
     wanted = [b for b in given if _barcode_ok(b)]
     if not wanted:
-        raise DomainError("bad_payload", "Čiarový kód musí mať 4 až 64 tlačiteľných znakov")
+        raise DomainError("bad_payload", "Čiarový kód musí mať 4 až 64 tlačiteľných znakov a nesmie mať tvar nálepky")
     lock(c, "item", item_id, "Artikel")
     have = set(c.column(f"SELECT barcode FROM {S}.item_barcode WHERE item_id = %(i)s", {"i": item_id}))
     added = [b for b in wanted if b not in have]
@@ -78,17 +80,26 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
     return {"item_id": item_id, "added": added, **({"skipped_barcodes": skipped} if skipped else {})}
 
 
+_TAG_LIKE = re.compile(r"TG[0-9]{10}")            # tvar nálepky (item_barcode_ck2) — kód by sa s ňou plietol
+
+
 def _barcode_ok(b):
-    return 4 <= len(b) <= 64 and b.isprintable()
+    """Tie isté pravidlá ako CHECK item_barcode (Y5): 4 až 64 tlačiteľných znakov v BMP (SQL Server
+    DATALENGTH = 2*LEN), nie tvar nálepky."""
+    return (4 <= len(b) <= 64 and b.isprintable() and all(ord(ch) <= 0xFFFF for ch in b)
+            and not _TAG_LIKE.fullmatch(b))
 
 
 def set_barcodes(c, item_id, barcodes):
     """Celý zoznam čiarových kódov artikla (chýbajúce sa zmažú, nové pridajú). U10: neplatný kód (mimo 4 až 64
-    tlačiteľných znakov) sa vynechá a vráti — artikel aj jeho doklady kvôli nemu nečakajú. Vráti vynechané kódy."""
+    tlačiteľných znakov) sa vynechá a vráti — artikel aj jeho doklady kvôli nemu nečakajú. Keď nie je platný ani
+    jeden z poslaných kódov, kódy artikla ostanú bez zmeny (Y5). Vráti vynechané kódy."""
     if isinstance(barcodes, (str, bytes)) or not hasattr(barcodes, "__iter__"):
         raise DomainError("bad_payload", "Čiarové kódy sú zoznam")
     given = sorted({str(b).strip() for b in barcodes if str(b).strip()})
     wanted = [b for b in given if _barcode_ok(b)]
+    if given and not wanted:              # Y5: zoznam iba zo zlých kódov je chyba zdroja, nie „zmaž všetky“
+        return given
     p = {"i": item_id}
     c.execute(f"DELETE FROM {S}.item_barcode WHERE item_id = %(i)s"
               + (f" AND barcode NOT IN ({in_list('b', wanted, p)})" if wanted else ""), p)

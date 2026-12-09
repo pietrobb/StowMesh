@@ -20,7 +20,7 @@ from uuid import UUID
 
 from . import (carts, counting, dispatch, issues, items, loans, orders, outbound, receipt, returns, runs, shipments,
                signals, space, stockops, waves)
-from .core import S, Ctx, DomainError, Retry, add_replan, insert, j, same_replan, signal
+from .core import S, Ctx, DomainError, Retry, add_replan, bad_text, insert, j, same_replan, signal
 from .db import DatabaseError, IntegrityError, is_retryable, is_unique_violation
 
 __all__ = ["run", "Ctx", "DomainError", "COMMANDS", "fingerprint", "_insert"]
@@ -180,8 +180,14 @@ def refill_items(db, ctx, wh, items, errors=None):
     items = set(items)
     if not items:
         return []
-    with db.connect() as c:
-        cands = refill_candidates(c, wh, items)
+    try:
+        with db.connect() as c:
+            cands = refill_candidates(c, wh, items)
+    except Exception as e:  # noqa: BLE001 — Y3: ani výber kandidátov nezhodí potvrdený krok (run by ho opakoval)
+        log.exception("dorezervovanie: výber výdajok skladu %s zlyhal", wh)
+        if errors is not None:
+            errors.append({"step": "refill", "id": wh, "code": getattr(e, "code", "internal"), "message": str(e)})
+        return []
     done = []
     for oid, its in cands:
         its = items & its
@@ -206,6 +212,9 @@ def run(db, ctx, command, **kw):
     fn = COMMANDS.get(command) or INTERNAL[command]
     if ctx.device_id is not None and ctx.client_step_id is None:
         raise DomainError("step_required", "Krok zo zariadenia musí niesť ID kroku (Z8)")
+    problem = bad_text(kw)           # Y6: aj príliš hlboké vnorenie (odtlačok kroku a JSON v databáze sú rekurzívne)
+    if problem:
+        raise DomainError("invalid_value", problem)
     if getattr(fn, "outer", False):          # príkaz z viacerých transakcií (plánovač) — každá časť cez run()
         return j(fn(db, ctx, **kw))
     fp = fingerprint(command, kw) if ctx.client_step_id is not None else None

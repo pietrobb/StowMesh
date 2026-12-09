@@ -41,6 +41,9 @@ class ApiClient {
     return u;
   }
 
+  /// Plain http in any letter case (`HTTP://` too): the scheme of a parsed URI is lower case.
+  static bool isPlainHttp(String url) => Uri.tryParse(normalizeBaseUrl(url))?.scheme == 'http';
+
   Uri uri(String path, [Map<String, Object?>? query]) {
     final q = <String, Object>{ // a list = the parameter repeated (?status=a&status=b)
       for (final e in (query ?? const {}).entries)

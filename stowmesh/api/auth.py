@@ -156,13 +156,12 @@ SOON = {PG: "now() + make_interval(mins => %(s)s)", "mssql": "DATEADD(minute, %(
 
 
 def _touch_session(db, token_id, idle_minutes, session_hours):
-    """Posunie platnosť tokenu relácie po požiadavke (zapíše najviac raz za minútu)."""
+    """Posunie platnosť tokenu relácie po požiadavke (zapíše najviac raz za minútu). Y10: po každej požiadavke
+    platí aspoň idle minút (ako počíta aplikácia) — posun je na idle + 1 min, keď ostáva menej ako idle."""
     with db.begin() as c:
         c.execute(f"UPDATE {S}.api_token SET expires_at = {IDLE_EXTEND[c.dialect]} "
                   f"WHERE id = %(t)s AND expires_at < {SOON[c.dialect]}",
-                  # U17: pri limite 1 min sa zapisuje pri každej požiadavke (s idle − 1 = 0 by sa neposunula nikdy)
-                  {"t": token_id, "h": int(session_hours * 60), "i": idle_minutes,
-                   "s": idle_minutes - 1 if idle_minutes > 1 else idle_minutes})
+                  {"t": token_id, "h": int(session_hours * 60), "i": idle_minutes + 1, "s": idle_minutes})
 
 
 def authenticate(db, token, idle_minutes=0, session_hours=24):

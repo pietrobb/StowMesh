@@ -127,7 +127,8 @@ queue with a new send number and key) or `ack_receipt_part` by the office (booke
 - `cancel_order` releases allocations at once. With no goods in parcels the order is cancelled immediately; with
   goods it waits in `cancel_pending` until they are taken back (`unpick`). A confirmed or shipped order is not
   cancelled — the ERP gets `order.cancel.result` with the reason.
-- **A cancellation is final.** A later version of a cancelled order is `rejected` (`bad_state`); to deliver the
+- **A cancellation is final.** A later version of a cancelled order is `rejected` (inbox error `version_rejected`,
+  the ERP also gets `order.version.rejected` with the reason); to deliver the
   goods after all, the ERP sends a new document id. A cancellation of an order Stowmesh has never seen (tombstone,
   section 2) also answers with `order.cancel.result` (`cancelled: true`); the tombstone belongs to the warehouse
   given in the cancel payload (`warehouse_code`), otherwise to the first warehouse.

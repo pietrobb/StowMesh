@@ -99,6 +99,7 @@ Environment:
 | `STOWMESH_DB_HOST`, `STOWMESH_DB_PORT`, `STOWMESH_DB_USER`, `STOWMESH_DB_PASSWORD`, `STOWMESH_DB_NAME` | connection |
 | `STOWMESH_POOL_SIZE` | connections in the pool (20) |
 | `STOWMESH_SESSION_HOURS` | lifetime of a login session (24) |
+| `STOWMESH_IDLE_MINUTES` | a session ends after this many minutes without a request (30); `0` = only `STOWMESH_SESSION_HOURS` |
 | `STOWMESH_SQL_LOG` | `1` logs every SQL statement |
 | `STOWMESH_TICK_SECONDS` | interval of the built-in scheduler (60); `0` turns it off |
 
@@ -112,8 +113,9 @@ python -m stowmesh.api serve --host 127.0.0.1 --port 8080
 Run `serve` as a service (systemd or similar) under its own user, behind the reverse proxy. The API description
 (`/docs`, `/openapi.json`) is off unless `--docs` is given — keep it off on a server reachable from the internet.
 A full connection pool answers 503 with `Retry-After` instead of piling up. A session token expires after
-`STOWMESH_IDLE_MINUTES` (30) without a request and after `STOWMESH_SESSION_HOURS` (24) at the latest — a shared
-scanner left alone does not keep working under the previous worker's name.
+`STOWMESH_IDLE_MINUTES` (30; at most one minute more, the expiry is written at most once a minute) without a
+request and after `STOWMESH_SESSION_HOURS` (24) at the latest — a shared scanner left alone does not keep working
+under the previous worker's name.
 
 `serve` also runs the scheduler: every minute, for each warehouse, it calls `wave_tick` — abandoned runs go back to
 the queue, scheduled/count/carrier wave templates fire, reallocation requests that were not processed right after
@@ -126,7 +128,8 @@ and `12_short_refill_stale`.
 
 Another ASGI server (gunicorn with uvicorn workers, your own uvicorn call) builds the app with
 `create_app(db)`: the scheduler then runs only if `STOWMESH_TICK_SECONDS` is set (e.g. `60`). Without it the
-app logs a warning at start-up that the scheduler is not running.
+app logs a warning at start-up that the scheduler is not running. `create_app` reads `STOWMESH_SESSION_HOURS`
+and `STOWMESH_IDLE_MINUTES` the same way; a negative, infinite or too large value stops the start with an error.
 
 Example systemd unit:
 
