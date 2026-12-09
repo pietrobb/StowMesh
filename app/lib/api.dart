@@ -13,6 +13,10 @@ class ApiException implements Exception {
 
   bool get isNetwork => status == 0;
 
+  /// No answer from the server itself (network, or a proxy's 502/503/504): the step may already be written,
+  /// so it is sent again with the same id, never as a new step.
+  bool get isUnanswered => isNetwork || status == 502 || status == 503 || status == 504;
+
   @override
   String toString() => 'ApiException($status $code: $message)';
 }
@@ -30,7 +34,7 @@ class ApiClient {
 
   static String normalizeBaseUrl(String url) {
     var u = url.trim();
-    if (!u.contains('://')) u = 'http://$u';
+    if (!u.contains('://')) u = 'https://$u'; // plain http only when written out (the app warns about it)
     while (u.endsWith('/')) {
       u = u.substring(0, u.length - 1);
     }

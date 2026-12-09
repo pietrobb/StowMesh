@@ -50,11 +50,23 @@ enum Stage { starting, disconnected, loggedOut, loggedIn }
 
 /// Who is working on this device: the server, the device token and the logged-in person.
 class Session extends ChangeNotifier {
-  Session(this.store, {ApiClient Function(String server)? clientFactory})
-      : _clientFactory = clientFactory ?? ((s) => ApiClient(s));
+  Session(this.store,
+      {ApiClient Function(String server)? clientFactory,
+      this.idleLimit = const Duration(minutes: 30),
+      DateTime Function()? clock})
+      : _clientFactory = clientFactory ?? ((s) => ApiClient(s)),
+        _clock = clock ?? DateTime.now;
 
   final Store store;
   final ApiClient Function(String server) _clientFactory;
+
+  /// A shared device left alone this long logs the person out (the server ends such a session too).
+  final Duration idleLimit;
+  final DateTime Function() _clock;
+  DateTime? _lastActivity;
+
+  /// The person did something (a step, a screen load).
+  void touch() => _lastActivity = _clock();
 
   Stage stage = Stage.starting;
   ApiClient? api;
@@ -102,6 +114,7 @@ class Session extends ChangeNotifier {
     }
     try {
       await _loadMe();
+      touch();
       _set(Stage.loggedIn);
     } on ApiException catch (e) {
       if (e.status == 401) await _dropSession();
@@ -125,7 +138,7 @@ class Session extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
-    await _dropSession();
+    if (_sessionToken != null) await logout(); // end the session on the server too, not only on the device
     await store.write('server', null);
     await store.write('device_token', null);
     _deviceToken = null;
@@ -138,6 +151,7 @@ class Session extends ChangeNotifier {
     _sessionToken = r['token'] as String;
     await store.write('session_token', _sessionToken);
     await _loadMe();
+    touch();
     _set(Stage.loggedIn);
   }
 
@@ -166,6 +180,11 @@ class Session extends ChangeNotifier {
   /// version without logging out. Without network nothing changes; an expired session goes to the login.
   Future<void> refresh() async {
     if (stage != Stage.loggedIn || _sessionToken == null) return;
+    final last = _lastActivity;
+    if (last != null && _clock().difference(last) > idleLimit) {
+      await logout(); // back on a shared device after a long pause: the next person must log in
+      return;
+    }
     final before = commands;
     try {
       await _loadMe();

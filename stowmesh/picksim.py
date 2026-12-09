@@ -1,4 +1,4 @@
-"""Simulácia vychystávania nad históriou (design/08 kap. 6.6, E5).
+"""Simulácia vychystávania nad históriou (docs/behaviour.md 3.5).
 
 Deň histórie = výdajky, ktorých tovar sa v ten deň (miestny čas skladu) vychystal, s miestami, odkiaľ sa naozaj
 bral — pohyb z regálu (SHELF_TAKE): pick z miesta na vychystávanie alebo zber na vozík (move s riadkom výdajky);

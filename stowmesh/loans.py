@@ -1,4 +1,4 @@
-"""Výpožičky (Z64, design/11 kap. 5): náradie a vybavenie odíde k držiteľovi a má sa vrátiť. Zásoba ostáva naša —
+"""Výpožičky (Z64, docs/behaviour.md 3.9): náradie a vybavenie odíde k držiteľovi a má sa vrátiť. Zásoba ostáva naša —
 presunie sa na lokáciu druhu loan („u držiteľov“), kto ju má, eviduje výpožička. Na lokácii loan sa nerezervuje,
 nevychystáva, nepresúva ani neinventarizuje; do ERP o výpožičkách nejde nič. Strata je výdaj (Z63) z lokácie loan.
 
@@ -6,8 +6,9 @@ Držiteľ = meno (voľný text) a jedinečný identifikátor (osobné číslo, �
 Jedna výpožička = jeden artikel; dávky si výpožička nepamätá — vracia sa najprv najstaršia dávka z lokácie loan.
 Vybavenie mimo ERP (Z65): artikel vlastníka bez systému ERP zakladá kancelária (upsert_local_item).
 """
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from .core import (S, DBNOW, DomainError, Retry, add_stock, effective, insert, lock, lock_stock, move, new_status,
                    normalize_code, one, open_writeoff, quantity, require_role, set_status, setting, take_stock, update)
@@ -21,12 +22,38 @@ RETURN_TO = ("storage", "pick", "receiving", "quarantine")
 
 
 def loan_location(c, wh):
-    """Lokácia „u držiteľov“ skladu; bez nej sa v sklade nepožičiava."""
+    """Lokácia „u držiteľov“ skladu; bez nej sa v sklade nepožičiava. M23: práve jedna aktívna — inak by
+    požičanie zvolilo náhodnú a vrátenie hľadalo vec inde."""
     ids = c.column(f"SELECT id FROM {S}.location WHERE warehouse_id = %(w)s AND kind = 'loan' AND is_active = %(t)s "
                    "ORDER BY id", {"w": wh, "t": True})
     if not ids:
         raise DomainError("loans_disabled", "Sklad nemá lokáciu pre výpožičky (druh loan)")
+    if len(ids) > 1:
+        raise DomainError("loans_ambiguous", "Sklad má viac aktívnych lokácií výpožičiek — nechaj aktívnu jednu")
     return ids[0]
+
+
+def _held_at(c, loan):
+    """M23: lokácia výpožičiek, na ktorú vec pri požičaní odišla (nie dnešná prvá aktívna)."""
+    loc = c.scalar(f"SELECT MIN(to_location_id) FROM {S}.stock_movement WHERE loan_id = %(l)s AND kind = 'lend'",
+                   {"l": loan.id})
+    return loc if loc is not None else loan_location(c, loan.warehouse_id)
+
+
+def _due(c, wh, due_on):
+    """M23: termín vrátenia je dátum (nie v minulosti dňa skladu); predvolený = dnes skladu + loan_days."""
+    tz = c.scalar(f"SELECT time_zone FROM {S}.warehouse WHERE id = %(w)s", {"w": wh})
+    today = datetime.now(ZoneInfo(tz)).date() if tz else date.today()
+    if due_on is None:
+        days = int(setting(c, wh, "loan_days"))
+        return today + timedelta(days=days) if days > 0 else None
+    try:
+        d = due_on if isinstance(due_on, date) else date.fromisoformat(str(due_on).strip())
+    except ValueError:
+        raise DomainError("bad_date", f"Termín vrátenia {due_on!r} nie je dátum RRRR-MM-DD") from None
+    if d < today:
+        raise DomainError("bad_date", f"Termín vrátenia {d} je v minulosti")
+    return d
 
 
 # ------------------------------------------------------------------ držiteľ
@@ -128,13 +155,14 @@ def lend(c, ctx, *, location_id, item_id, qty, borrower_id=None, ident=None, nam
         raise DomainError("bad_location", f"Z lokácie {eff.code} ({eff.effective_kind}) sa nepožičiava")
     wh = eff.warehouse_id
     to = loan_location(c, wh)
-    b = _borrower(c, ctx, borrower_id, ident, name)
-    if due_on is None and int(setting(c, wh, "loan_days")) > 0:
-        due_on = date.today() + timedelta(days=int(setting(c, wh, "loan_days")))
+    b = lock(c, "borrower", _borrower(c, ctx, borrower_id, ident, name).id, "Držiteľ")    # M23: proti deaktivácii
+    if not b.is_active:
+        raise DomainError("inactive_borrower", f"Držiteľ {b.name} ({b.ident}) nie je aktívny")
+    due_on = _due(c, wh, due_on)
     try:
         takes = _take(c, location_id, item_id, q)
     except DomainError as e:
-        if e.code == "insufficient_stock":                # kus s nálepkou určí iba sken nálepky (design/11 kap. 6)
+        if e.code == "insufficient_stock":                # kus s nálepkou určí iba sken nálepky (docs/behaviour.md 3.9)
             tag_required(c, location_id, item_id, e.data)
         raise
     lid = insert(c, "loan", dict(warehouse_id=wh, loan_no=uuid4().hex, borrower_id=b.id, item_id=item_id, qty=q,
@@ -193,7 +221,7 @@ def return_loan(c, ctx, *, loan_id, qty, location_id, condition="sellable", note
         if eff.effective_kind not in RETURN_TO:
             raise DomainError("bad_location", f"Na lokáciu {eff.code} ({eff.effective_kind}) sa nevracia")
         hold = None
-    src = loan_location(c, loan.warehouse_id)
+    src = _held_at(c, loan)
     for st, t in _take(c, src, loan.item_id, q, writeoff=False, confirmed=False):
         to_id = add_stock(c, ctx, loan.warehouse_id, loan.item_id, st.lot_id, t, location_id=location_id, hold=hold)
         take_stock(c, st.id, t)
@@ -207,17 +235,18 @@ def return_loan(c, ctx, *, loan_id, qty, location_id, condition="sellable", note
     return {"loan_id": loan.id, "status": status, "hold": hold, "refilled": refilled}
 
 
-def lose_loan(c, ctx, *, loan_id, qty, reason, note=None):
+def lose_loan(c, ctx, *, loan_id, qty, reason, note=None, erp_system_id=None):
     """Držiteľ vec stratil alebo zničil: výdaj (Z63) z lokácie loan s odkazom na výpožičku; pri artikli z ERP ide
-    stock.issued, pri vybavení mimo ERP nič. Nastavenie issue_unannounced strate nebráni."""
+    stock.issued, pri vybavení mimo ERP nič. Nastavenie issue_unannounced strate nebráni.
+    erp_system_id: vlastník s viacerými systémami ERP (M23) — do ktorého strata ide."""
     require_role(c, ctx, "supervisor", "office")
     q = quantity(qty)
     loan = _open_loan(c, loan_id)
     _outstanding(loan, q)
     who = c.one(f"SELECT name, ident FROM {S}.borrower WHERE id = %(b)s", {"b": loan.borrower_id})
-    src = loan_location(c, loan.warehouse_id)
+    src = _held_at(c, loan)
     r = issue(c, ctx, loan.warehouse_id, reason, {(src, loan.item_id, None): q}, recipient=f"{who.name} ({who.ident})",
-              note=note, loan_id=loan.id)
+              note=note, loan_id=loan.id, erp_system_id=erp_system_id)
     return {**r, "loan_id": loan.id, "status": _settle(c, ctx, loan, lost=q)}
 
 
@@ -227,7 +256,7 @@ def change_loan(c, ctx, *, loan_id, due_on=None, note=None):
     loan = _open_loan(c, loan_id)
     vals = {}
     if due_on is not None:
-        vals["due_on"] = due_on
+        vals["due_on"] = _due(c, loan.warehouse_id, due_on)
     if note is not None:
         vals["note"] = _text(note, 500)
     if vals:

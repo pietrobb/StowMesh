@@ -11,8 +11,8 @@ FILES = {PG: DESIGN / "schema.pg.sql", MS: DESIGN / "schema.mssql.sql"}
 
 
 def require_rcsi(conn):
-    """SQL Server bez READ_COMMITTED_SNAPSHOT = čítanie blokuje zápis (častá príčina deadlockov, D2);
-    bez ALLOW_SNAPSHOT_ISOLATION nejde db.begin(snapshot=True) — čítanie z jedného stavu databázy (v4f, R2)."""
+    """SQL Server bez READ_COMMITTED_SNAPSHOT = čítanie blokuje zápis (častá príčina deadlockov);
+    bez ALLOW_SNAPSHOT_ISOLATION nejde db.begin(snapshot=True) — čítanie z jedného stavu databázy (R2)."""
     r = conn.one("SELECT is_read_committed_snapshot_on AS rcsi, snapshot_isolation_state AS snap "
                  "FROM sys.databases WHERE name = DB_NAME()")
     if not r.rcsi:

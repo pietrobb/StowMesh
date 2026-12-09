@@ -1,4 +1,4 @@
-"""Vlny a jazdy cez HTTP (design/08): pravidlá, náhľad, uvoľnenie vlny, „Ďalšia práca“ a moja jazda na čítačke."""
+"""Vlny a jazdy cez HTTP (docs/behaviour.md 3.5): pravidlá, náhľad, uvoľnenie vlny, „Ďalšia práca“ a moja jazda na čítačke."""
 import uuid
 
 import pytest
@@ -102,7 +102,7 @@ def test_run_flow_over_http(api):
 
 
 def test_batch_collect_over_http(api):
-    """design/08 kap. 4.2: batch jazda ukáže zastávky miesto × artikel so súčtom; collect_stop ich zoberie na vozík."""
+    """docs/behaviour.md 3.5: batch jazda ukáže zastávky miesto × artikel so súčtom; collect_stop ich zoberie na vozík."""
     w = api.w
     office = api.login(api.rf2, "ucto", "567890")
     jano = api.login(api.rf1, "jano", "123456")
@@ -147,7 +147,7 @@ def test_batch_collect_over_http(api):
 
 
 def test_merge_into_shared_parcel_and_ship_over_http(api):
-    """design/08 kap. 4, 7, W10: časti po zónach súbežne na vozíky, odovzdanie na mieste spojenia, spojenie do
+    """docs/behaviour.md 3.5: časti po zónach súbežne na vozíky, odovzdanie na mieste spojenia, spojenie do
     spoločného balíka zásielky (parcel), stav častí na výdajke, zásielka a jej odoslanie — všetko cez HTTP."""
     w = api.w
     jano = api.login(api.rf1, "jano", "123456")

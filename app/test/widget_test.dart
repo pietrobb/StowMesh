@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/testing.dart';
 import 'package:stowmesh_scanner/api.dart';
 import 'package:stowmesh_scanner/app_scope.dart';
 import 'package:stowmesh_scanner/connect_link.dart';
@@ -28,7 +29,8 @@ void main() {
   });
 
   test('base url is normalized', () {
-    expect(ApiClient.normalizeBaseUrl(' 10.0.0.5:8080/ '), 'http://10.0.0.5:8080');
+    expect(ApiClient.normalizeBaseUrl(' 10.0.0.5:8080/ '), 'https://10.0.0.5:8080'); // M14: https unless written out
+    expect(ApiClient.normalizeBaseUrl('http://10.0.0.5:8080'), 'http://10.0.0.5:8080');
     expect(ApiClient.normalizeBaseUrl('https://wms.example.com'), 'https://wms.example.com');
     expect(ApiClient.normalizeBaseUrl('https://example.com/stowmesh/'), 'https://example.com/stowmesh');
   });
@@ -75,7 +77,7 @@ void main() {
       expect(s.stage, Stage.disconnected);
       await s.connect('127.0.0.1:8080', deviceToken);
       expect(s.stage, Stage.loggedOut);
-      expect(store.values['server'], 'http://127.0.0.1:8080');
+      expect(store.values['server'], 'https://127.0.0.1:8080');
       await expectLater(s.login('jano', '0000'), throwsA(isA<ApiException>().having((e) => e.code, 'code', 'bad_login')));
       await s.login('jano', '1234');
       expect(s.stage, Stage.loggedIn);
@@ -99,6 +101,29 @@ void main() {
       expect(s.api, isNull);
     });
 
+    test('M15: after a long pause the next refresh logs out; disconnect ends the session on the server', () async {
+      final server = FakeServer();
+      var now = DateTime(2026, 12, 9, 8);
+      final s = Session(MemoryStore(),
+          clientFactory: (u) => ApiClient(u, client: MockClient(server.handle)), clock: () => now);
+      await s.start();
+      await s.connect('127.0.0.1:8080', deviceToken);
+      await s.login('jano', '1234');
+      now = now.add(const Duration(minutes: 20));
+      await s.refresh();
+      expect(s.stage, Stage.loggedIn);
+      now = now.add(const Duration(minutes: 31));
+      await s.refresh();
+      expect(s.stage, Stage.loggedOut);
+      expect(server.loggedOut, isTrue);
+
+      server.loggedOut = false;
+      await s.login('jano', '1234');
+      await s.disconnect();
+      expect(s.stage, Stage.disconnected);
+      expect(server.loggedOut, isTrue);
+    });
+
     test('expired session at start goes to login', () async {
       final server = FakeServer();
       final store = MemoryStore()
@@ -108,6 +133,21 @@ void main() {
       expect(s.stage, Stage.loggedOut);
       expect(store.values.containsKey('session_token'), isFalse);
     });
+  });
+
+  testWidgets('M14: plain http address shows a warning, https does not', (tester) async {
+    final session = newSession(FakeServer());
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: ScanHub()));
+    await session.start();
+    await tester.pumpAndSettle();
+    final warn = find.byKey(const Key('connect.insecure'));
+    expect(warn, findsNothing);
+    await tester.enterText(find.byKey(const Key('connect.server')), 'http://10.0.0.5:8080');
+    await tester.pump();
+    expect(warn, findsOneWidget);
+    await tester.enterText(find.byKey(const Key('connect.server')), '10.0.0.5:8080');
+    await tester.pump();
+    expect(warn, findsNothing);
   });
 
   testWidgets('scanner test works without a server and keeps nothing', (tester) async {

@@ -1,4 +1,4 @@
-"""Súbežnosť E4 (design/08 kap. 4, 4.1): zbery na vozíky a triedenie naraz, dve jazdy na tom istom artikli a mieste,
+"""Súbežnosť etapy 4 vychystávania (docs/behaviour.md 3.5): zbery na vozíky a triedenie naraz, dve jazdy na tom istom artikli a mieste,
 dvaja triediči na tom istom vozíku, dve jazdy o ten istý vozík. Chyba = deadlock, ktorý neprešiel opakovaním,
 nesprávny výsledok alebo nález kontrolóra invariantov."""
 import uuid

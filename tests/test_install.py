@@ -1,4 +1,4 @@
-"""Inštalácia: SQL Server bez READ_COMMITTED_SNAPSHOT sa odmietne (bez neho čítanie blokuje zápis — D2)."""
+"""Inštalácia: SQL Server bez READ_COMMITTED_SNAPSHOT sa odmietne (bez neho čítanie blokuje zápis)."""
 import pytest
 
 from stowmesh.db import MS

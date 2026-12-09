@@ -1,4 +1,4 @@
-"""Profily umelého skladu (design/09_profily.md): druh prevádzky = artikle, zóny a bloky regálov, odberatelia a ich
+"""Profily umelého skladu: druh prevádzky = artikle, zóny a bloky regálov, odberatelia a ich
 kanály, prepravcovia s odvozmi, vozíky a pravidlá vychystávania. tools/synth.py z profilu a veľkosti vygeneruje celý
 sklad. Profil sám nič náhodné nevymýšľa — generátory artiklov a obchodných podmienok dostanú prúd náhodných čísel r
 (choice, randint, random, chance, below) a vrátia hodnoty.
@@ -190,7 +190,7 @@ PARTS = Profile(
         {"name": "Other", "pick": "discrete"},
     ])
 
-# dnešný sklad v dvoch budovách: paletové regály v druhej budove, medzi budovami sa ide autom (design/08 kap. 10)
+# dnešný sklad v dvoch budovách: paletové regály v druhej budove, medzi budovami sa ide autom (docs/behaviour.md 3.5)
 CAMPUS = replace(
     PARTS, code="campus", title="Auto parts wholesale, two buildings",
     travel_modes=(("walk", "Walking", 1.1), ("car", "Van", 6.0)),
@@ -280,7 +280,7 @@ BOOKS = Profile(
     templates=(("STORES", "Bookshop van", "carrier", "BOOKVAN"), ("WEB", "E-shop continuous", "continuous", None)),
     settings=(("pick_grouping", "parcel"), ("pick_group_key", "ship_to,ship_date,carrier")),
     pick_rules=[
-        # jednoriadkové výdajky e-shopu: spoločný zber na vozík a triedenie do balíkov (batch, design/08 kap. 4)
+        # jednoriadkové výdajky e-shopu: spoločný zber na vozík a triedenie do balíkov (batch, docs/behaviour.md 3.5)
         {"name": "Web single", "when": {"channel": "web", "lines_max": 1}, "pick": "batch", "cart": "BOOKCART",
          "max_orders": 20, "sort_at": "SORT-01", "grouping": "pick", "wave": "WEB"},
         # viac výdajok toho istého zákazníka v jeden deň u jedného prepravcu = jeden spoločný balík

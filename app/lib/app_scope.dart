@@ -22,7 +22,7 @@ class App extends InheritedNotifier<Session> {
 /// quantity …) but it is written in the server language; other languages get the translation of the error code.
 String errorText(T t, Object e) {
   if (e is ApiException) {
-    if (e.isNetwork) return t('err.network');
+    if (e.isNetwork || (e.isUnanswered && e.code.startsWith('http_'))) return t('err.network'); // proxy 502/504
     final key = 'err.${e.code}';
     const always = {'bad_login', 'invalid_token', 'internal', 'invalid_request'};   // no useful detail from the server
     final known = t.has(key);
@@ -37,6 +37,7 @@ String errorText(T t, Object e) {
 /// Runs a call with the session token; an expired session sends the person back to the login screen.
 Future<R> withSession<R>(BuildContext context, Future<R> Function(Session s) call) async {
   final s = App.of(context).session;
+  s.touch();
   try {
     return await call(s);
   } on ApiException catch (e) {

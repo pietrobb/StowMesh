@@ -1,4 +1,4 @@
-"""Najkratšie cesty po úrovniach skladu (design/08 kap. 6.3).
+"""Najkratšie cesty po úrovniach skladu (docs/behaviour.md 3.5).
 
 Hranica celku = uzly jeho podstromu, ktorých sa dotýka hrana vedúca von z celku. Pre každý celok sa predpočíta
 tabuľka najkratších ciest hranica–hranica (stav = uzol + spôsob presunu) iba po hranách vnútri celku; počíta sa

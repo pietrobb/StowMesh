@@ -147,8 +147,25 @@ class Principal:
                    client_step_id=step_id, client_time=client_time)
 
 
-def authenticate(db, token):
-    """Principal pre platný token, inak None (neznámy, zneplatnený, expirovaný, neaktívny používateľ, ukončená relácia)."""
+IDLE_EXTEND = {   # M15: token relácie platí idle minút od poslednej požiadavky, najviac hours od prihlásenia
+    PG: "CASE WHEN created_at + make_interval(mins => %(h)s) < now() + make_interval(mins => %(i)s) "
+        "THEN created_at + make_interval(mins => %(h)s) ELSE now() + make_interval(mins => %(i)s) END",
+    "mssql": "CASE WHEN DATEADD(minute, %(h)s, created_at) < DATEADD(minute, %(i)s, SYSDATETIMEOFFSET()) "
+             "THEN DATEADD(minute, %(h)s, created_at) ELSE DATEADD(minute, %(i)s, SYSDATETIMEOFFSET()) END"}
+SOON = {PG: "now() + make_interval(mins => %(s)s)", "mssql": "DATEADD(minute, %(s)s, SYSDATETIMEOFFSET())"}
+
+
+def _touch_session(db, token_id, idle_minutes, session_hours):
+    """Posunie platnosť tokenu relácie po požiadavke (zapíše najviac raz za minútu)."""
+    with db.begin() as c:
+        c.execute(f"UPDATE {S}.api_token SET expires_at = {IDLE_EXTEND[c.dialect]} "
+                  f"WHERE id = %(t)s AND expires_at < {SOON[c.dialect]}",
+                  {"t": token_id, "h": int(session_hours * 60), "i": idle_minutes, "s": idle_minutes - 1})
+
+
+def authenticate(db, token, idle_minutes=0, session_hours=24):
+    """Principal pre platný token, inak None (neznámy, zneplatnený, expirovaný, neaktívny používateľ, ukončená relácia).
+    idle_minutes > 0: token relácie bez požiadavky dlhšie ako idle_minutes vyprší (M15, zdieľané čítačky)."""
     with db.connect() as c:
         t = c.one(f"""
 SELECT t.id, t.device_id, t.user_id, t.session_id, t.erp_system_id
@@ -163,6 +180,8 @@ SELECT t.id, t.device_id, t.user_id, t.session_id, t.erp_system_id
             return None
         roles = frozenset(c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": t.user_id})
                           if t.user_id is not None else ())
+    if idle_minutes > 0 and t.session_id is not None:
+        _touch_session(db, t.id, idle_minutes, session_hours)
     return Principal(t.id, t.device_id, t.user_id, t.session_id, roles, t.erp_system_id)
 
 
@@ -173,7 +192,8 @@ def principal(request: Request, cred: HTTPAuthorizationCredentials | None = Depe
     if cred is None:
         raise ApiError(401, "unauthorized", "Chýba token (Authorization: Bearer …)")
     request.state.token_prefix = cred.credentials[:8]
-    who = authenticate(request.app.state.db, cred.credentials)
+    st = request.app.state
+    who = authenticate(st.db, cred.credentials, st.idle_minutes, st.session_hours)
     if who is None:
         raise ApiError(401, "invalid_token", "Neplatný alebo expirovaný token")
     request.state.who = who
@@ -216,7 +236,8 @@ router = APIRouter(prefix="/v1/auth", tags=["auth"])
 
 
 def _login_subject(login):
-    return f"login:{login}"
+    # M22: bez ohľadu na veľkosť písmen — pri kolácii CI na SQL Serveri je „Jano“ aj „JANO“ ten istý používateľ
+    return f"login:{login.casefold()}"
 
 
 def _device_subject(device_id):
@@ -228,18 +249,29 @@ class _Locked(Exception):
 
 
 def _ensure_throttle(db, subjects):
+    """Založí chýbajúce riadky počítadiel. M22: zo zamknutého zariadenia nový riadok nevznikne (vráti False)
+    a pri zakladaní sa zmažú riadky, ktorých okno aj zámok už vypršali (rovnaké ako žiadny riadok)."""
     with db.connect() as c:
-        have = set(c.column(f"SELECT subject FROM {S}.pin_throttle WHERE subject IN (%(a)s, %(b)s)",
-                            {"a": subjects[0], "b": subjects[1]}))
-    for s in subjects:
-        if s in have:
-            continue
+        now = NOW[c.dialect]
+        rows = {r.subject: r.locked for r in c.all(
+            f"SELECT subject, CASE WHEN locked_until > {now} THEN 1 ELSE 0 END AS locked FROM {S}.pin_throttle "
+            "WHERE subject IN (%(a)s, %(b)s)", {"a": subjects[0], "b": subjects[1]})}
+    if rows.get(subjects[0]):
+        return False
+    missing = [s for s in subjects if s not in rows]
+    if missing:
+        with db.begin() as c:
+            now = NOW[c.dialect]
+            c.execute(f"DELETE FROM {S}.pin_throttle WHERE (window_until <= {now} AND locked_until IS NULL) "
+                      f"OR (locked_until <= {now} AND window_until IS NULL)")
+    for s in missing:
         try:
             with db.begin() as c:
                 insert(c, "pin_throttle", dict(subject=s), returning=False)
         except DatabaseError as e:
             if not is_unique_violation(e):               # súbežný pokus riadok práve založil
                 raise
+    return True
 
 
 def _take_attempt(db, login, device_id):
@@ -250,7 +282,8 @@ def _take_attempt(db, login, device_id):
     Úspešné prihlásenie vynuluje počítadlo svojho loginu, zariadeniu vráti iba svoj pokus — inak by skladník
     vlastným PIN-om medzi pokusmi mazal limit hádania cudzích loginov. Vráti None (pokus vzatý), "device" alebo "login"."""
     subjects = (_device_subject(device_id), _login_subject(login))
-    _ensure_throttle(db, subjects)
+    if not _ensure_throttle(db, subjects):
+        return "device"
     try:
         with db.begin() as c:
             now, exp = NOW[c.dialect], EXPIRES[c.dialect]
@@ -264,6 +297,8 @@ def _take_attempt(db, login, device_id):
        failures = CASE WHEN {count} >= %(n)s THEN 0 ELSE {count} END
  WHERE subject = %(s)s AND (locked_until IS NULL OR locked_until <= {now})""",
                                  {"n": n, "m": PIN_LOCK_MINUTES, "s": subject}):
+                    if c.scalar(f"SELECT 1 FROM {S}.pin_throttle WHERE subject = %(s)s", {"s": subject}) is None:
+                        continue                      # vypršaný riadok práve zmazal súbežný pokus — nie je zámok
                     raise _Locked(what)
     except _Locked as e:
         return e.args[0]
@@ -278,7 +313,7 @@ def login(body: LoginRequest, request: Request, who: Principal = Depends(princip
     login_name = body.login.strip()
     locked = _take_attempt(db, login_name, who.device_id)
     if locked is not None:
-        log.warning("prihlásenie zablokované (%s): login=%s zariadenie=%s", locked, body.login, who.device_id)
+        log.warning("prihlásenie zablokované (%s): login=%r zariadenie=%s", locked, body.login, who.device_id)
         if locked == "device":
             raise ApiError(429, "device_locked", f"Priveľa chybných PIN na tomto zariadení — skúste o "
                                                  f"{PIN_LOCK_MINUTES} minút")
@@ -289,7 +324,7 @@ def login(body: LoginRequest, request: Request, who: Principal = Depends(princip
                   {"l": login_name})
     ok = verify_pin(body.pin, u.pin_hash if u is not None else None)    # PBKDF2 aj bez loginu (rovnaký čas)
     if u is None or not u.is_active or not ok:
-        log.warning("prihlásenie zamietnuté: login=%s zariadenie=%s", body.login, who.device_id)
+        log.warning("prihlásenie zamietnuté: login=%r zariadenie=%s", body.login, who.device_id)  # %r: bez CR/LF (M22)
         raise ApiError(401, "bad_login", "Nesprávne meno alebo PIN")
     token = new_token()
     hours = request.app.state.session_hours
@@ -309,8 +344,10 @@ def login(body: LoginRequest, request: Request, who: Principal = Depends(princip
         sid = insert(c, "work_session", dict(user_id=u.id, device_id=who.device_id))
         tid = insert(c, "api_token", dict(token_hash=token_hash(token), device_id=who.device_id, user_id=u.id,
                                           session_id=sid))
+        idle = request.app.state.idle_minutes
+        minutes = min(int(hours * 60), idle) if idle > 0 else int(hours * 60)     # M15: potom sa posúva po požiadavkách
         c.execute(f"UPDATE {S}.api_token SET expires_at = {EXPIRES[c.dialect]} WHERE id = %(id)s",
-                  {"m": int(hours * 60), "id": tid})
+                  {"m": minutes, "id": tid})
         roles = sorted(c.column(f"SELECT role FROM {S}.user_role WHERE user_id = %(u)s", {"u": u.id}))
     return {"token": token, "session_id": sid, "expires_in_hours": hours,
             "user": {"id": u.id, "login": u.login, "display_name": u.display_name, "lang": u.lang}, "roles": roles}

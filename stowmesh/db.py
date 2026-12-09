@@ -1,4 +1,4 @@
-"""Priamy prístup k databáze — bez ORM a bez generovania SQL (Peter 2.12.2026).
+"""Priamy prístup k databáze — bez ORM a bez generovania SQL.
 
 Čo je napísané v kóde, to ide do databázy. Oba ovládače (psycopg2, pymssql) používajú rovnaký zápis
 parametrov %(meno)s, takže ten istý text príkazu funguje na PostgreSQL aj SQL Serveri; kde sa databázy

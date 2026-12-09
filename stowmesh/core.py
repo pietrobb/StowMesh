@@ -1,4 +1,4 @@
-"""Spoločné pomocníky doménovej vrstvy (v4): zápis, zámky, stavy, zásoba, pohyby, správy, nastavenia.
+"""Spoločné pomocníky doménovej vrstvy: zápis, zámky, stavy, zásoba, pohyby, správy, nastavenia.
 
 Poradie zámkov v celom systéme (B10, D3), v rámci tabuľky podľa id:
     výdajka -> riadok výdajky -> (úloha riadka) -> rezervácia -> zásoba (jedným príkazom) -> zásoba v balíku -> balík
@@ -38,7 +38,7 @@ DEFAULTS = {          # nastavenia skladu (tabuľka setting), ak ich zákazník 
     "return_damaged_hold": "DAMAGED",  # Z40: blokovanie poškodeného tovaru z vratky
     "issue_unannounced": "1",       # Z63: výdaj bez dokladu z ERP (vedúci, kancelária)
     "loan_days": "0",               # Z64: predvolený termín vrátenia výpožičky v dňoch (0 = bez termínu)
-    # design/08 kap. 5.1: vychystávanie (vlny, jazdy, zlučovanie, trasa)
+    # docs/behaviour.md 3.5: vychystávanie (vlny, jazdy, zlučovanie, trasa)
     "pick_grouping": "none",        # najvyššia úroveň zlučovania zásielok: none, pick, handling_unit, parcel
     "pick_group_key": "customer,ship_to,ship_date",  # čo tvorí zásielku (polia výdajky, attrs.X)
     "pick_release": "manual",       # predvolené uvoľnenie: manual / continuous („Ďalšia práca“ postaví jazdu)
@@ -267,7 +267,7 @@ def find_stock(c, lot_id, location_id, parcel_id, hold):
 
 def add_stock(c, ctx, wh, item_id, lot_id, q, *, location_id=None, parcel_id=None, hold=None, order_id=None):
     """Pripočíta k riadku zásoby (založí ho). Z33: move_seq sa zvýši pri každej zmene qty.
-    order_id = výdajka kusa v spoločnom balíku zásielky (design/08 W6)."""
+    order_id = výdajka kusa v spoločnom balíku zásielky (docs/behaviour.md 3.5)."""
     where, p = stock_where(lot_id, location_id, parcel_id, hold, order_id)
     rows = locked(c, "stock", where, p)
     if (rows[0].qty if rows else 0) + q > QTY_MAX:      # K1: CHECK riadku zásoby a pohybu, nie chyba databázy
@@ -372,6 +372,20 @@ def effective(c, location_id):
     """E2: druh, zóna a trasa lokácie; pre nálepku jej rodiča."""
     return one(c, f"SELECT * FROM {S}.location_effective WHERE id = %(id)s", {"id": location_id},
                f"Lokácia {location_id}")
+
+
+def goods_target(c, loc, wh):
+    """M3: smie sem tovar bežným pohybom (príjem, zaskladnenie, presun, vrátenie z balíka, počiatočný stav)?
+    Aktívna lokácia toho istého skladu; nie lokácia výpožičiek (tam iba požičanie) ani vozík (tam iba zber jazdy),
+    ani nálepka na nich. Vráti efektívnu lokáciu (pre nálepku jej rodiča)."""
+    if not loc.is_active or loc.warehouse_id != wh:
+        raise DomainError("bad_location", f"Lokácia {loc.code} nie je aktívna lokácia tohto skladu")
+    eff = effective(c, loc.id)
+    if eff.effective_kind == "loan":
+        raise DomainError("bad_location", f"{loc.code} je lokácia výpožičiek — tovar na ňu ide iba požičaním")
+    if eff.effective_kind == "cart":
+        raise DomainError("bad_location", f"{loc.code} je vozík — tovar naň ide iba zberom jazdy")
+    return eff
 
 
 def setting(c, wh, name):
@@ -529,17 +543,32 @@ class Replan:
     for_allocation_id: int | None = None        # reserved_by_other: rezervácia žiadateľa, s ktorou sa vymení
 
 
+def same_replan(c, r):
+    """Otvorená požiadavka rovnakého druhu pre tú istú rezerváciu: výmena (K8) iba s tým istým žiadateľom (M19),
+    ostatné bez žiadateľa. Vráti jej id alebo None."""
+    if r.allocation_id is None:
+        return None
+    p = {"a": r.allocation_id}
+    if r.for_allocation_id is None:
+        mine = "for_allocation_id IS NULL"
+    else:
+        mine, p["f"] = "for_allocation_id = %(f)s", r.for_allocation_id
+    return c.scalar(f"SELECT MIN(id) FROM {S}.replan_request WHERE allocation_id = %(a)s AND status = 'open' "
+                    f"AND {mine}", p)
+
+
 def add_replan(c, ctx, r):
     """Požiadavka na preplánovanie (Z25); rovnaká otvorená pre tú istú rezerváciu sa nezdvojí."""
-    if r.allocation_id is not None and c.scalar(
-            f"SELECT COUNT(*) FROM {S}.replan_request WHERE allocation_id = %(a)s AND status = 'open'",
-            {"a": r.allocation_id}):
+    if same_replan(c, r):
         return None
     rid = insert(c, "replan_request", dict(warehouse_id=r.wh, location_id=r.location_id, item_id=r.item_id,
                                            allocation_id=r.allocation_id, writeoff_qty=r.writeoff_qty, reason=r.reason,
                                            count_id=r.count_id, qty=r.qty, for_allocation_id=r.for_allocation_id,
                                            created_by=ctx.user_id))
     new_status(c, ctx, "replan_request", rid, "open")
+    created = getattr(c, "new_replans", None)
+    if created is not None:                     # run() ich po potvrdení kroku spracuje samostatne (M1)
+        created.append(rid)
     return rid
 
 

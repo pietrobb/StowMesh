@@ -87,6 +87,22 @@ void main() {
     expect(find.text('Na rampe nič nie je'), findsNothing);                 // the tag with filters is still there
   });
 
+  testWidgets('M16: proxy 504 after the step is written: retry sends the same step', (tester) async {
+    final (server, hub) = await openPutaway(tester);
+    await scan(tester, hub, '8580000000001');
+    await scan(tester, hub, 'A-01-02');
+    server.proxyNextAnswer = 504;
+    await tester.tap(find.byKey(const Key('put.confirm')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('work.retry')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('work.retry')));
+    await tester.pumpAndSettle();
+    final steps = server.sent('putaway').toList();
+    expect(steps, hasLength(2));
+    expect(steps[0]['step_id'], steps[1]['step_id']);
+    expect(num.parse('${server.stock.first['qty']}'), 0);                   // written once
+  });
+
   testWidgets('move from a place: wrong item, typed item, same place, tag of the item as target', (tester) async {
     final (server, hub) = await openPutaway(tester);
     await scan(tester, hub, 'B-05-01');

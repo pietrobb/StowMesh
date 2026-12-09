@@ -108,7 +108,7 @@ def _morning_preview(db, dr):
 
 
 def _history_places(db, wh):
-    """E5 na histórii po rannej vlne: simulácia aj kalibrácia berú miesto, odkiaľ sa tovar vzal z regálu — pri zbere
+    """Simulácia na histórii po rannej vlne: simulácia aj kalibrácia berú miesto, odkiaľ sa tovar vzal z regálu — pri zbere
     na vozík (batch, spojenie) pohyb regál → vozík, nie pick z vozíka do balíka na triedení či spojení."""
     with db.connect() as c:
         kind = dict((r.id, r.effective_kind) for r in c.all("SELECT id, effective_kind FROM stowmesh.location_effective"))
@@ -253,7 +253,7 @@ def test_domain_fill():
         _check_core("parts", r)
 
 
-# Odtlačky tiny so seed 1 pre ostatné profily (design/09) — rovnaké na každej platforme
+# Odtlačky tiny so seed 1 pre ostatné profily (tools/synth_profiles.py) — rovnaké na každej platforme
 PROFILE_SEED1 = {
     "campus": "a016e80db9103635f63cc71210ad9e6501af210542e7e1625c89df9f4e88fac1",
     "books": "fe8bf5acf301a2abdb3d67bbd868c497c46ee9acb1c707df3533dee17d571bdc",
@@ -279,7 +279,7 @@ PROFILE_STATS = {
     "pallet": ("výdajky kanál wholesale", "výdajky kanál b2b", "výdajky kanál counter"),
     "electronics": ("vratky", "vratky: poškodené kusy", "výdajky kanál b2b", "výdajky kanál counter"),
 }
-# čo musí jadro s profilom naozaj urobiť (design/09 kap. 3); pravidlo sa nesmie stratiť v záchytnom „Other“
+# čo musí jadro s profilom naozaj urobiť; pravidlo sa nesmie stratiť v záchytnom „Other“
 PROFILE_CORE = {
     # pravidlo -> najmenší počet výdajok v jeho najväčšej jazde ranného náhľadu
     "rules": {
@@ -379,14 +379,14 @@ def test_profile_tiny(profile, tmp_path):
     # osobitosti profilu musia platiť na oboch databázach a dať rovnaký výsledok
     for k in ("returns", "fefo", "scope", "wave", "history"):
         assert pg["then"][k] == ms["then"][k], k
-    # E5: deň vlny v simulácii a kalibrácii má iba miesta na regáli, aj riadky zbierané na vozík (batch, spojenie)
+    # deň vlny v simulácii a kalibrácii má iba miesta na regáli, aj riadky zbierané na vozík (batch, spojenie)
     h = pg["then"]["history"]
     assert set(h["place_kinds"]) <= set(PICKABLE) and set(h["stop_kinds"]) <= set(PICKABLE), h
     assert h["runs"] and h["meters"] and h["stops"], h
     assert h["carted_in_day"] == h["carted"], h
     if profile in CART_PROFILES:
         assert h["carted"] > 0, h
-    # porovnanie profilu s „každá výdajka zvlášť“ na tom istom dni histórie (design/08 kap. 11, E5)
+    # porovnanie profilu s „každá výdajka zvlášť“ na tom istom dni histórie (docs/behaviour.md 3.5)
     one = h["one"]
     assert one["orders"] == h["orders"] and one["lines"] == h["lines"] and one["runs"] == one["orders"], h
     # pravidlá profilu nie sú horšie než „každá výdajka zvlášť“; batch kníh ušetrí viac ako polovicu metrov

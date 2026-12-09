@@ -17,6 +17,26 @@ val keyFile = listOfNotNull(
 ).firstOrNull { it.exists() }
 val keyProperties = Properties().apply { keyFile?.let { f -> FileInputStream(f).use { load(it) } } }
 
+// Plain http is refused (token and PIN would travel readable). Hosts allowed to use it are named at build time:
+// STOWMESH_HTTP_HOSTS="10.0.0.5,wms.local" (or -PstowmeshHttpHosts=...); "*" = any host, for demo/test builds only.
+val httpHosts = (System.getenv("STOWMESH_HTTP_HOSTS") ?: project.findProperty("stowmeshHttpHosts")?.toString() ?: "")
+    .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+val securityRes = layout.buildDirectory.dir("generated/stowmesh-res").get().asFile
+File(securityRes, "xml/network_security_config.xml").apply {
+    parentFile.mkdirs()
+    val anyHost = "*" in httpHosts
+    val domains = httpHosts.filter { it != "*" }.joinToString("") {
+        "\n        <domain includeSubdomains=\"false\">${it.replace("&", "&amp;").replace("<", "&lt;")}</domain>"
+    }
+    writeText(buildString {
+        append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<network-security-config>\n")
+        append("    <base-config cleartextTrafficPermitted=\"$anyHost\" />\n")
+        if (domains.isNotEmpty()) append("    <domain-config cleartextTrafficPermitted=\"true\">$domains\n    </domain-config>\n")
+        append("</network-security-config>\n")
+    })
+}
+if (httpHosts.isNotEmpty()) logger.warn("Stowmesh: plain http allowed for $httpHosts")
+
 android {
     namespace = "org.stowmesh.stowmesh_scanner"
     compileSdk = flutter.compileSdkVersion
@@ -30,6 +50,8 @@ android {
     kotlinOptions {
         jvmTarget = JavaVersion.VERSION_17.toString()
     }
+
+    sourceSets.getByName("main").res.srcDir(securityRes)
 
     defaultConfig {
         applicationId = "org.stowmesh.scanner"

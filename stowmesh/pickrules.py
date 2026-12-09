@@ -1,4 +1,4 @@
-"""Pravidlá vychystávania (design/08 kap. 5): podmienky na výdajku a akcia — spôsob zberu a jeho parametre.
+"""Pravidlá vychystávania (docs/behaviour.md 3.5): podmienky na výdajku a akcia — spôsob zberu a jeho parametre.
 
 Sklad má jednu platnú sadu pravidiel. Pre výdajku platí prvé pravidlo, ktorého podmienky spĺňa; pravidlo bez
 podmienok je predvolené (musí byť posledné). Bez pravidiel platí DEFAULT: po výdajke, bez delenia.

@@ -1,4 +1,4 @@
-"""Priestorový model skladu (design/08 kap. 6): celky, uzly, hrany, spôsoby presunu a umiestnenie lokácií.
+"""Priestorový model skladu (docs/behaviour.md 3.5): celky, uzly, hrany, spôsoby presunu a umiestnenie lokácií.
 
 Model sa zadáva v takom detaile, aký sklad potrebuje; trasu a vzdialenosti z neho počíta route.py.
   * upsert_travel_mode — spôsob presunu (pešo, vozík, VZV, auto …) a jeho rýchlosť;
@@ -55,7 +55,7 @@ def _wh(c, wh):
 # ------------------------------------------------------------------ spôsob presunu
 
 def upsert_travel_mode(c, ctx, *, code, name, speed_mps):
-    """Spôsob presunu (design/08 kap. 6.1): kód, názov a priemerná rýchlosť v m/s. Zoznam si určí prevádzka."""
+    """Spôsob presunu (docs/behaviour.md 3.5): kód, názov a priemerná rýchlosť v m/s. Zoznam si určí prevádzka."""
     code = str(code).strip()
     if not _MODE_CODE.match(code):
         raise _bad(f"Kód spôsobu presunu {code!r}: 1–20 znakov A–Z, a–z, 0–9, _")
@@ -132,6 +132,13 @@ def _validate(c, wh, model):
     unknown = set(model) - {"travel_modes", "spaces", "nodes", "edges", "locations"}
     if unknown:
         errors.append(f"neznáme časti modelu: {', '.join(sorted(unknown))}")
+    shape = [f"{part} musí byť zoznam objektov"                                    # M12: zlý tvar = 422, nie 500
+             for part in ("travel_modes", "spaces", "nodes", "edges", "locations")
+             if model.get(part) is not None and (not isinstance(model[part], list)
+                                                 or not all(isinstance(x, dict) for x in model[part]))]
+    if shape:                                    # ďalšie kontroly by na zlom tvare spadli
+        errors += shape
+        raise _bad(f"Model má {len(errors)} chýb", errors)
     known_modes = set(c.column(f"SELECT code FROM {S}.travel_mode"))
     tms = []
     for i, t in enumerate(model.get("travel_modes") or []):
@@ -276,7 +283,7 @@ def route_chunks(ids, n=900):
 
 
 def import_space_model(c, ctx, *, warehouse_id, model=None, csv=None, scope=None):
-    """Import priestorového modelu (design/08 kap. 6.5) v tvare export_model: spaces (code, name, level, parent,
+    """Import priestorového modelu (docs/behaviour.md 3.5) v tvare export_model: spaces (code, name, level, parent,
     inner_rule, inner_params, stop_s), nodes (code, space, kind, entry, transfer_s, x, y, z), edges (from, to,
     meters, seconds, one_way, modes), locations (code, space, node, x, y, z), voliteľne travel_modes.
     Celky, uzly a hrany sa zakladajú alebo menia podľa kódu. scope = kód celku: všetko pod ním, čo import
@@ -520,7 +527,7 @@ def _fmt(pattern, **vals):
 
 
 def generate_layout(c, ctx, *, warehouse_id, code, name=None, parent_code=None, template=None):
-    """Blok uličiek zo šablóny (design/08 kap. 6.1): celok bloku (graf), celok každej uličky (súradnice), uzly na
+    """Blok uličiek zo šablóny (docs/behaviour.md 3.5): celok bloku (graf), celok každej uličky (súradnice), uzly na
     koncoch uličiek (vstupy), hrany pozdĺž uličky a medzi uličkami (vpredu; pri traversal = serpentine aj vzadu)
     a vstup bloku {code}-IN. Lokácie podľa vzoru kódu: existujúce sa umiestnia, s create_locations sa chýbajúce
     založia v zóne zone_code. walk_start nastaví aj walk_seq (hadovito). Opakované volanie blok prepíše."""
@@ -603,7 +610,7 @@ def _to_node(m, loc, nid, modes):
 
 
 def derive_walk_seq(c, ctx, *, warehouse_id, start_code=None, step=10):
-    """Poradie lokácií walk_seq z modelu (design/08 kap. 6.2): prechod stromom celkov od začiatku trasy
+    """Poradie lokácií walk_seq z modelu (docs/behaviour.md 3.5): prechod stromom celkov od začiatku trasy
     (start_code, inak nastavenie route_start, inak prvá lokácia podľa doterajšieho poradia); na každej úrovni sa
     ide k najbližšiemu ďalšiemu celku alebo lokácii. Lokácie bez celku ostanú, ako sú."""
     wh = warehouse_id
@@ -694,7 +701,7 @@ def derive_walk_seq(c, ctx, *, warehouse_id, start_code=None, step=10):
 # ------------------------------------------------------------------ kontroly modelu
 
 def check_model(c, wh):
-    """Nálezy v modeli skladu (design/08 kap. 6.2): [{"check", "count", "sample"}]; prázdny zoznam = v poriadku."""
+    """Nálezy v modeli skladu (docs/behaviour.md 3.5): [{"check", "count", "sample"}]; prázdny zoznam = v poriadku."""
     m = route.Model(c, wh)                       # vždy čerstvý (kontrola po zmene v tej istej transakcii)
     if not m.spaces:
         return []

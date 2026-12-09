@@ -1,4 +1,4 @@
-"""Kalibrácia modelu priestoru z časov skenov (design/08 kap. 6.5, E5).
+"""Kalibrácia modelu priestoru z časov skenov (docs/behaviour.md 3.5).
 
 Pick = tovar vzatý z regálu (picksim.SHELF_TAKE: aj zber na vozík, nie pick z vozíka do balíka na triedení či
 spojení). Prechod = dva po sebe idúce picky toho istého skladníka v tej istej jazde (bez jazdy v tej istej výdajke) na rôznych

@@ -1,4 +1,4 @@
-"""Úlohy vychystania (recenzia v4f bod 4.1, Peter 3. 12. 2026): stabilné ID práce, ktoré vidí čítačka.
+"""Úlohy vychystania: stabilné ID práce, ktoré vidí čítačka.
 
 Úloha kind='pick' = vychystať riadok výdajky. Patria k nej všetky otvorené rezervácie riadka (allocation.task_id).
 Preplánovanie (Z25), výmena nálepiek (Z31), presun vlastnej rezervácie (Z17) aj „Nenašiel som“ (Z22) menia
@@ -82,7 +82,11 @@ SELECT a.*, s.location_id, le.effective_id, a.qty - a.picked_qty - a.short_qty A
         if tag is not None:
             want_loc, want_eff = tag.id, effective(c, tag.id).effective_id
     elif location_id is not None:
-        want_loc, want_eff = location_id, effective(c, location_id).effective_id
+        eff = effective(c, location_id)
+        if eff.warehouse_id != t.warehouse_id:      # M20: lokácia iného skladu — zrozumiteľne, nie chyba DB
+            raise DomainError("wrong_location", "Naskenovaná lokácia patrí inému skladu",
+                              data={"task_id": t.id, "location_id": rows[0].location_id})
+        want_loc, want_eff = location_id, eff.effective_id
     fits = (lambda r: qty is None or r.rest >= qty)
     exact = exact and want_eff is not None  # K15: „Nenašiel som“ / „Neskôr“ platí iba pre miesto, kde skladník stojí
     for match in (lambda r: r.location_id == want_loc and fits(r), lambda r: r.location_id == want_loc,

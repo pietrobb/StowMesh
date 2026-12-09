@@ -1,4 +1,4 @@
-"""Priestorový model v CSV (design/08 kap. 6.5): jedna tabuľka na časť modelu, rovnaký obsah ako JSON.
+"""Priestorový model v CSV (docs/behaviour.md 3.5): jedna tabuľka na časť modelu, rovnaký obsah ako JSON.
 
 Časti: travel_modes, spaces, nodes, edges, locations. Prvý riadok = hlavička s názvami stĺpcov (poradie
 ľubovoľné, chýbajúce stĺpce = prázdne). Oddeľovač sa rozpozná z hlavičky (; , alebo tabulátor), pri „;“

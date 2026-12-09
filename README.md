@@ -97,7 +97,9 @@ python tools/demo.py setup    # demo warehouse in the local test database, print
 python tools/demo.py serve    # API on port 8080, labels and the APK on http://<this PC>:8080/demo
 ```
 
-Log in to the app as `demo` with PIN `123456`. See [`docs/deployment.md`](docs/deployment.md) for a real installation.
+Log in to the app as `demo` with PIN `123456`. The demo is for an **isolated network only**: it listens on all
+interfaces over plain http, and the `/demo` page needs no login and shows a device connection code next to a known
+PIN. See [`docs/deployment.md`](docs/deployment.md) for a real installation.
 
 ## Synthetic warehouse
 

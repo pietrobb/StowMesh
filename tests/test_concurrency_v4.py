@@ -1,4 +1,4 @@
-"""Súbežnosť v4 (Z17, Z25, Z31): krížové vychystanie, výmena nálepiek a preplánovanie počas vychystávania.
+"""Súbežnosť (Z17, Z25, Z31): krížové vychystanie, výmena nálepiek a preplánovanie počas vychystávania.
 Chyba = deadlock, ktorý neprešiel opakovaním (Z14), alebo nález kontrolóra invariantov."""
 import os
 import threading
@@ -135,7 +135,8 @@ def test_count_shortage_replan_while_picking(world):
         w.received_stock(code, 2, to=spare)
         cid = w.do("create_count", warehouse_id=w.wh, location_ids=[loc])["count_id"]
         w.do("count_scan", count_id=cid, location_id=loc, item_id=item, qty=2)       # 2 chýbajú, všetko rezervované
-        w.do("finish_location", count_id=cid, location_id=loc)
+        with w.deferred_replans():                                  # súbeh sa robí na ručnom process_replan (M1)
+            w.do("finish_location", count_id=cid, location_id=loc)
         with w.db.connect() as c:
             rid = c.scalar(f"SELECT id FROM {S}.replan_request WHERE location_id = %(l)s AND status = 'open'",
                            {"l": loc})

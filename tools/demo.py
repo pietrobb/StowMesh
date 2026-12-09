@@ -7,6 +7,7 @@ setup založí nanovo malý sklad v lokálnom kontajneri (tests/dbs.py, predvole
 s EAN, zásobu, 3 výdajky na vychystanie, 2 príjemky, tovar na rampe na zaskladnenie, inventúru dvoch miest a nálepky.
 Používateľ demo, PIN 123456. Štítky (QR pripojenia, lokácie, tovar, balíky, nálepky) sa dajú vytlačiť alebo skenovať
 priamo z obrazovky. QR pripojenia obsahuje token zariadenia — súbor je iba v build/ (mimo gitu).
+Demo beží na http bez TLS, preto APK pre demo treba zostaviť s povoleným http: STOWMESH_HTTP_HOSTS=* (app/README.md).
 """
 import argparse
 import html
@@ -351,7 +352,7 @@ def cmd_serve(a):
         raise SystemExit("najprv: python tools/demo.py setup")
     dialect = (OUT / "dialect").read_text(encoding="utf-8").strip()
     db = SERVERS[dialect].with_db(DB_NAME)
-    app = create_app(db)
+    app = create_app(db, docs=True, tick_seconds=60)
 
     @app.get("/demo", include_in_schema=False)
     def demo_labels():
@@ -363,7 +364,7 @@ def cmd_serve(a):
             if (APK_DIR / name).exists():
                 return FileResponse(APK_DIR / name, media_type="application/vnd.android.package-archive",
                                     filename="stowmesh.apk")
-        return HTMLResponse("APK nie je zostavené (cd app && flutter build apk)", status_code=404)
+        return HTMLResponse("APK nie je zostavené (cd app && STOWMESH_HTTP_HOSTS=* flutter build apk)", status_code=404)
 
     print(f"štítky: http://{lan_ip()}:{a.port}/demo", flush=True)
     try:

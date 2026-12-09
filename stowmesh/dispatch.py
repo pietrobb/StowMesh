@@ -1,4 +1,4 @@
-"""Koniec výdajky (01 kap. 4.6–4.8): uzavretie a zrušenie balíka, zabalenie s potvrdením do ERP, expedícia,
+"""Koniec výdajky (docs/behaviour.md 3.6, 3.7): uzavretie a zrušenie balíka, zabalenie s potvrdením do ERP, expedícia,
 zrušenie výdajky a vrátenie tovaru z balíka na lokáciu.
 
 Poradie zámkov ako všade (core): výdajka -> riadky -> rezervácie -> zásoba na lokácii -> zásoba v balíku -> balík.
@@ -6,9 +6,8 @@ Poradie zámkov ako všade (core): výdajka -> riadky -> rezervácie -> zásoba 
 from decimal import Decimal
 
 from . import runs, shipments
-from .core import (DBNOW, S, DomainError, Retry, add_stock, emit, find_stock, in_list, location, lock, lock_ids, lock_open,
-                   lock_stock, move,
-                   one, quantity, set_status, take_stock)
+from .core import (DBNOW, S, DomainError, Retry, add_stock, emit, find_stock, goods_target, in_list, insert, location,
+                   lock, lock_ids, lock_open, lock_stock, move, new_status, one, quantity, set_status, take_stock)
 from .orders import release_allocations
 
 COMMANDS = ("close_parcel", "reopen_parcel", "cancel_parcel", "pack_order", "ship_order", "cancel_order", "unpick")
@@ -17,7 +16,7 @@ PARCEL_WORK = ("released", "picking", "picked")     # balíky sa menia, kým vý
 
 
 def _parcel_orders(c, parcel_id, states, what):
-    """Výdajky balíka zamknuté podľa id: vlastný balík = jeho výdajka; spoločný balík zásielky (design/08 W6) =
+    """Výdajky balíka zamknuté podľa id: vlastný balík = jeho výdajka; spoločný balík zásielky (docs/behaviour.md 3.5) =
     výdajky, ktorých tovar v ňom je. Každá musí byť v niektorom zo stavov states."""
     p0 = one(c, f"SELECT outbound_order_id FROM {S}.parcel WHERE id = %(id)s", {"id": parcel_id},
              f"Balík {parcel_id}")
@@ -36,7 +35,7 @@ def _units(c, parcel_id):
 
 
 def close_parcel(c, ctx, *, parcel_id):
-    """Plný balík sa uzavrie (hmotnosť sa počíta z obsahu, V19); prázdny sa neuzatvára, zruší sa."""
+    """Plný balík sa uzavrie (hmotnosť sa počíta z obsahu, B8); prázdny sa neuzatvára, zruší sa."""
     _parcel_orders(c, parcel_id, PARCEL_WORK, "balík sa už nemení")
     p = lock(c, "parcel", parcel_id, "Balík")
     if p.status != "open":
@@ -77,7 +76,7 @@ def cancel_parcel(c, ctx, *, parcel_id, reason):
 
 def pack_order(c, ctx, *, order_id):
     """Vychystaná výdajka so všetkými balíkmi uzavretými -> zabalená a v tej istej transakcii odovzdaná do ERP
-    (01 kap. 4.7: shipment.confirmed po balíkoch a riadkoch). Otvorený balík treba uzavrieť alebo zrušiť.
+    (shipment.confirmed po balíkoch a riadkoch, docs/erp-protocol.md 3). Otvorený balík treba uzavrieť alebo zrušiť.
     Spoločný balík zásielky (shared) má v správe iba kusy tejto výdajky; hmotnosť je celého balíka."""
     order = lock(c, "outbound_order", order_id, "Výdajka")
     if order.status != "picked":
@@ -185,6 +184,27 @@ def _goods_in_parcels(c, order_id):
     return Decimal(own) + Decimal(shared)
 
 
+def cancel_erp_order(c, ctx, *, erp_system_id, erp_doc_id, erp_version, reason, warehouse_id=None):
+    """Storno z ERP podľa čísla dokladu (inbox). Keď výdajka v sklade ešte nie je, zapíše sa náhrobok: riadok
+    výdajky v stave cancelled bez riadkov a s verziou storna (M6). Unikátny kľúč (ERP, doklad) zoradí súbeh so
+    zakladaním staršej verzie — tá potom skončí ako superseded, nikdy ako živá výdajka zrušená v ERP."""
+    p = {"e": erp_system_id, "d": erp_doc_id}
+    oid = c.scalar(f"SELECT id FROM {S}.outbound_order WHERE erp_system_id = %(e)s AND erp_doc_id = %(d)s", p)
+    if oid is not None:
+        return {**cancel_order(c, ctx, order_id=oid, reason=reason, erp_version=erp_version), "tombstone": False}
+    wh = warehouse_id if warehouse_id is not None else c.scalar(f"SELECT MIN(id) FROM {S}.warehouse")
+    oid = insert(c, "outbound_order", dict(warehouse_id=wh, erp_system_id=erp_system_id, erp_doc_id=erp_doc_id,
+                                           erp_doc_no=str(erp_doc_id)[:40], erp_version=int(erp_version),
+                                           kind="sale"))
+    new_status(c, ctx, "outbound_order", oid, "new")
+    set_status(c, ctx, "outbound_order", oid, "new", "cancelled", str(reason)[:500])
+    return {"order_id": oid, "status": "cancelled", "tombstone": True,
+            "message": f"Výdajka {erp_doc_id} v sklade nebola; jej staršie verzie sa nespracujú"}
+
+
+INTERNAL = ("cancel_erp_order",)      # volá ho inbox, nie API
+
+
 def cancel_order(c, ctx, *, order_id, reason, erp_version=None):
     """Zrušenie výdajky (z ERP alebo z kancelárie): rezervácie sa uvoľnia hneď (R9). Kým nič nie je v balíku,
     výdajka je zrušená hneď; inak čaká (cancel_pending), kým sa tovar z balíkov nevráti na lokáciu (unpick).
@@ -221,7 +241,7 @@ def cancel_order(c, ctx, *, order_id, reason, erp_version=None):
 
 
 def unpick(c, ctx, *, parcel_id, item_id, qty, location_id, order_id=None, entry_method="scan"):
-    """Vrátenie tovaru zrušenej výdajky z balíka na lokáciu (01 kap. 4.8). Keď sú balíky výdajky prázdne,
+    """Vrátenie tovaru zrušenej výdajky z balíka na lokáciu (docs/erp-protocol.md 5). Keď sú balíky výdajky prázdne,
     výdajka je zrušená. Vychystané množstvo na riadku ostáva ako história (vrátenie = pohyb unpick).
     Zo spoločného balíka zásielky sa vracajú iba kusy zrušenej výdajky (order_id, ak ich je v balíku viac)."""
     q = quantity(qty)
@@ -245,8 +265,10 @@ def unpick(c, ctx, *, parcel_id, item_id, qty, location_id, order_id=None, entry
         raise DomainError("bad_state", f"Výdajka {order.erp_doc_no} je {order.status} — vracia sa iba tovar "
                                        "zrušenej výdajky")
     loc = location(c, location_id)
-    if loc.warehouse_id != order.warehouse_id or not loc.is_active:
-        raise DomainError("bad_location", f"Lokácia {loc.code} nie je aktívna lokácia skladu výdajky")
+    goods_target(c, loc, order.warehouse_id)
+    if loc.kind == "tag" and c.scalar(f"SELECT tag_item_id FROM {S}.location WHERE id = %(l)s",
+                                      {"l": loc.id}) != item_id:
+        raise DomainError("wrong_item", f"Nálepka {loc.code} patrí inému artiklu")
     line_id = c.scalar(f"SELECT MIN(id) FROM {S}.outbound_line WHERE order_id = %(o)s AND item_id = %(i)s "
                        "AND qty_picked > 0", {"o": order.id, "i": item_id})
     p = {"p": parcel_id, "i": item_id}

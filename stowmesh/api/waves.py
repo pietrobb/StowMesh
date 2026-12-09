@@ -1,4 +1,4 @@
-"""Vlny, jazdy, pravidlá a nastavenia vychystávania cez HTTP (design/08) — iba čítanie a náhľad.
+"""Vlny, jazdy, pravidlá a nastavenia vychystávania cez HTTP (docs/behaviour.md 3.5) — iba čítanie a náhľad.
 
 Zapisuje sa cez príkazy (/v1/commands/release_wave, take_next_run, set_pick_rules …). Jazda pre čítačku:
 GET /v1/work/run vráti moju rozbehnutú jazdu so zastávkami v poradí trasy; riadok zastávky = miesto úlohy
@@ -87,7 +87,7 @@ SELECT p.id AS parcel_id, p.sscc, p.outbound_order_id, p.shipment_id FROM {S}.pa
                     for s in sorted(slots, key=lambda s: ((s.slot_no or 0), s.order_id))]
     out["stops"] = [row_out(s) for s in stops]
     if r.method == "batch" or r.merge_location_id is not None:
-        # zber na vozík (design/08 kap. 4.2): zastávka = miesto × artikel so súčtom cez výdajky jazdy (collect_stop)
+        # zber na vozík (docs/behaviour.md 3.5): zastávka = miesto × artikel so súčtom cez výdajky jazdy (collect_stop)
         groups = {}
         for s in stops:
             if s.location_kind != "cart":
@@ -119,7 +119,7 @@ def my_run(request: Request, who: Principal = Depends(user), warehouse_id: int |
         return {"run": run_detail(c, ids[0]) if ids else None}
 
 
-@router.get("/work/merge", summary="Výdajky, ktorých časti sa spájajú na mieste spojenia (design/08 kap. 4)")
+@router.get("/work/merge", summary="Výdajky, ktorých časti sa spájajú na mieste spojenia (docs/behaviour.md 3.5)")
 def merge_work(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
                location_id: int | None = None):
     """Výdajka s časťami na vozíkoch, ktoré idú na miesto spojenia: koľko častí je odovzdaných (ready = všetky),

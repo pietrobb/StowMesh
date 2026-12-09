@@ -1,6 +1,6 @@
 """Práca pre skladníka cez HTTP: čo vychystať, čo zaskladniť z rampy, čo spočítať.
 
-Vychystávanie ide po úlohách (task, recenzia v4f 4.1): čítačka pracuje s task_id, ktoré prežije preplánovanie aj
+Vychystávanie ide po úlohách (task, Z39): čítačka pracuje s task_id, ktoré prežije preplánovanie aj
 výmenu nálepiek; riadok zoznamu = miesto úlohy (jej otvorená rezervácia). Zaskladnenie a inventúra sa skladajú zo
 stavu: zásoba na príjmových lokáciách a otvorené kolá inventúry. Poradie: najprv moja rozrobená práca, „Neskôr“
 na koniec, potom priorita a termín, nakoniec trasa skladom (walk_seq). Prázdne hodnoty idú vždy na koniec
@@ -132,6 +132,43 @@ SELECT s.item_id, s.warehouse_id, COALESCE(pl.id, l.id) AS location_id, COALESCE
                     {"location_id": r.location_id, "location_code": r.location_code, "qty": str(r.qty)})
     return {"rows": [{**row_out(r), "erp_pending": bool(r.erp_pending),
                       "suggested": places.get((r.item_id, r.warehouse_id), [])[:3]} for r in rows]}
+
+
+LEAD_ROLES = frozenset(("supervisor", "office"))
+
+
+def lead(who: Principal = Depends(user)) -> Principal:
+    if not who.roles & LEAD_ROLES:
+        raise ApiError(403, "forbidden", f"Prehľad vidí iba rola {' alebo '.join(sorted(LEAD_ROLES))}")
+    return who
+
+
+@router.get("/replans", summary="Požiadavky na preplánovanie pre vedúceho: otvorené (najstaršie prvé) alebo všetky")
+def replans(request: Request, who: Principal = Depends(lead), warehouse_id: int | None = None,
+            status: str = Query("open", pattern="^(open|done|cancelled|all)$"),
+            limit: int = Query(200, ge=1, le=MAX)):
+    """M1: požiadavka sa spracuje hneď po kroku, inak ju vezme plánovač (wave_tick); otvorená dlhšie znamená
+    problém — vedúci ju tu vidí aj s výdajkou, ktorú drží, a spracuje príkazom process_replan."""
+    p, where = {"limit": limit}, []
+    if warehouse_id is not None:
+        where.append("AND r.warehouse_id = %(wh)s")
+        p["wh"] = warehouse_id
+    if status != "all":
+        where.append("AND r.status = %(st)s")
+        p["st"] = status
+    with request.app.state.db.connect() as c:
+        rows = c.all(f"""
+SELECT {TOP[c.dialect]} r.id AS request_id, r.warehouse_id, r.reason, r.status, r.location_id, l.code AS location_code,
+       r.item_id, i.sku, i.name AS item_name, r.allocation_id, a.order_id, o.erp_doc_no, r.writeoff_qty, r.qty,
+       r.count_id, r.created_at, r.done_at
+  FROM {S}.replan_request r
+  JOIN {S}.location l ON l.id = r.location_id
+  JOIN {S}.item i ON i.id = r.item_id
+  LEFT JOIN {S}.allocation a ON a.id = r.allocation_id
+  LEFT JOIN {S}.outbound_order o ON o.id = a.order_id
+ WHERE 1 = 1 {' '.join(where)}
+ ORDER BY r.created_at, r.id {LIMIT[c.dialect]}""", p)
+    return {"rows": [row_out(r) for r in rows]}
 
 
 @router.get("/count", summary="Čo spočítať: otvorené kolá inventúry po lokáciách v poradí trasy")

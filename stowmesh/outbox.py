@@ -84,11 +84,12 @@ def ack(db, erp_system_id, leases):
         rows = {r.id: r for r in c.all(f"SELECT id, status, lease_token FROM {S}.outbox_message "
                                        f"WHERE erp_system_id = %(e)s AND id IN ({in_list('i', ids, p)})", p)}
         live = [i for i in ids if i in rows and rows[i].status in ("pending", "sent", "dead")]
-        todo = [i for i in live if rows[i].lease_token == want[i]]
-        if todo:
-            q = {}
-            c.execute(f"UPDATE {S}.outbox_message SET status = 'acked', last_error = NULL, lease_token = NULL "
-                      f"WHERE id IN ({in_list('a', todo, q)})", q)
+        # M17: stav aj token sa overia v samotnom UPDATE — súbežné odmietnutie (rejected) ani nový prenájom sa
+        # potvrdením neprepíšu
+        todo = [i for i in live if rows[i].lease_token == want[i] and c.execute(
+            f"UPDATE {S}.outbox_message SET status = 'acked', last_error = NULL, lease_token = NULL "
+            "WHERE id = %(i)s AND status IN ('pending', 'sent', 'dead') AND lease_token = %(t)s",
+            {"i": i, "t": want[i]}) == 1]
     return {"acked": todo, "already": [i for i in ids if i in rows and rows[i].status == "acked"],
             "unknown": [i for i in ids if i not in rows],
             "rejected": [i for i in ids if i in rows and rows[i].status == "rejected"],
@@ -159,7 +160,7 @@ def requeue(db, erp_system_id, message_id):
     with db.begin() as c:
         r = _row(c, erp_system_id, message_id)
         _undecided(r, "Do fronty sa vracia")
-        c.execute(f"UPDATE {S}.outbox_message SET status = 'pending', attempts = 0, "
+        c.execute(f"UPDATE {S}.outbox_message SET status = 'pending', attempts = 0, lease_token = NULL, "
                   f"next_attempt_at = {NOW[c.dialect]} WHERE id = %(id)s", {"id": r.id})
     return {"id": r.id, "status": "pending"}
 

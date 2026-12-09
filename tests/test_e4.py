@@ -1,4 +1,4 @@
-"""Etapa E4 (design/08 kap. 4, 4.1, 7): zber na vozík s rezerváciou, batch + triedenie, spojenie, zásielky.
+"""Etapa 4 vychystávania (docs/behaviour.md 3.5): zber na vozík s rezerváciou, batch + triedenie, spojenie, zásielky.
 Oba dialekty, kontrolór invariantov po module."""
 import json
 import uuid
@@ -256,7 +256,7 @@ def test_merge_parts_collect_in_parallel_then_join_into_parcel(world):
 
 
 def test_last_parts_frozen_part_goes_last(world):
-    """P6 (design/09): last_parts — časť z mrazáku ide posledná, aj keď je na trase prvá. Pri pass je na konci
+    """last_parts — časť z mrazáku ide posledná, aj keď je na trase prvá. Pri pass je na konci
     reťaze, pri merge sa uvoľní, až keď sú ostatné časti jej výdajok odovzdané na mieste spojenia."""
     w = world
     for sku in ("E4F1", "E4D1", "E4D2"):

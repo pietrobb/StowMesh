@@ -38,6 +38,51 @@ def _body(code, message, **extra):
     return {"error": code, "message": message, **{k: v for k, v in extra.items() if v}}
 
 
+MAX_BODY = 16 * 1024 * 1024        # M22: telo požiadavky najviac 16 MB (najväčšie je import priestoru)
+MAX_QUERY_PARAMS = 200
+
+
+class InputGuard:
+    """M12/M22 na jednom mieste, pred každým koncovým bodom: znak NUL v ceste, dotaze alebo tele (JSON \\u0000)
+    = 422 (PostgreSQL ho v texte neprijme a ovládač by vyhodil chybu → 500); telo nad MAX_BODY = 413."""
+
+    def __init__(self, app, max_body=MAX_BODY):
+        self.app, self.max_body = app, max_body
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        query = scope.get("query_string") or b""
+        raw = (scope.get("raw_path") or b"") + b"?" + query
+        if b"%00" in raw or "\x00" in scope.get("path", ""):
+            return await self._reject(scope, receive, send, 422, "invalid_value", "Požiadavka obsahuje znak NUL")
+        if query.count(b"&") >= MAX_QUERY_PARAMS:     # M22: opakované ?status=…; SQL Server najviac 2 100 parametrov
+            return await self._reject(scope, receive, send, 422, "invalid_value",
+                                      f"Dotaz má viac ako {MAX_QUERY_PARAMS} parametrov")
+        messages, size = [], 0
+        while True:
+            m = await receive()
+            messages.append(m)
+            if m["type"] != "http.request":
+                break
+            size += len(m.get("body", b""))
+            if size > self.max_body:
+                return await self._reject(scope, receive, send, 413, "too_large", f"Telo požiadavky má viac ako {self.max_body} B")
+            if not m.get("more_body"):
+                break
+        body = b"".join(m.get("body", b"") for m in messages if m["type"] == "http.request")
+        if b"\\u0000" in body or b"\x00" in body:
+            return await self._reject(scope, receive, send, 422, "invalid_value", "Požiadavka obsahuje znak NUL")
+
+        async def replay():
+            return messages.pop(0) if messages else await receive()
+        return await self.app(scope, replay, send)
+
+    @staticmethod
+    async def _reject(scope, receive, send, status, code, message):
+        await JSONResponse(_body(code, message), status_code=status)(scope, receive, send)
+
+
 def install(app: FastAPI):
     @app.exception_handler(ApiError)
     def api_error(request: Request, e: ApiError):

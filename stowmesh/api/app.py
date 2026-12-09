@@ -2,26 +2,44 @@
 
 Koncové body sú synchrónne (def): FastAPI ich spúšťa vo vláknach a každý si na krátku transakciu požičia spojenie
 zo zásobníka Database. Keď sú všetky spojenia obsadené dlhšie ako pool_timeout, klient dostane 503 (errors.py).
-Popis API: /docs (skúšanie požiadaviek) a /openapi.json.
+Popis API: /docs (skúšanie požiadaviek) a /openapi.json — iba s docs=True (serve --docs).
 """
 import logging
 import time
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 
+from ..scheduler import Scheduler
 from . import auth, commands, documents, erp, errors, history, loans, reads, waves, work
 
 log = logging.getLogger("stowmesh.api")
 
 
-def create_app(db, *, session_hours=24, docs=True):
-    """docs=False: bez /docs, /redoc a /openapi.json (server dostupný z internetu)."""
+def create_app(db, *, session_hours=24, idle_minutes=30, docs=False, tick_seconds=0):
+    """docs=True: /docs, /redoc a /openapi.json (M22: predvolene vypnuté — server býva dostupný zvonka).
+    idle_minutes > 0: relácia bez požiadavky dlhšie vyprší (M15: zdieľaná čítačka); session_hours = najdlhšia relácia.
+    tick_seconds > 0: plánovač (wave_tick pre každý sklad) beží v procese API s týmto intervalom."""
     off = {} if docs else dict(docs_url=None, redoc_url=None, openapi_url=None)
-    app = FastAPI(title="Stowmesh API", version="0.1",
+
+    @asynccontextmanager
+    async def lifespan(app):
+        sch = Scheduler(db, tick_seconds) if tick_seconds > 0 else None
+        if sch:
+            sch.start()
+        try:
+            yield
+        finally:
+            if sch:
+                sch.stop()
+
+    app = FastAPI(title="Stowmesh API", version="0.1", lifespan=lifespan,
                   description="Skladový systém Stowmesh: príkazy skladu, prihlásenie zariadení a ľudí.", **off)
     app.state.db = db
     app.state.session_hours = session_hours
+    app.state.idle_minutes = idle_minutes
     errors.install(app)
+    app.add_middleware(errors.InputGuard)
     app.include_router(auth.router)
     app.include_router(commands.router)
     app.include_router(reads.router)

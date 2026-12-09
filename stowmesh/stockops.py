@@ -1,8 +1,9 @@
 """Zaskladnenie, presun, nálepky (tlač, označenie, presun nálepky) a počiatočný stav (4.2, 4.9, 4.12; Z10, Z26, Z31)."""
 from decimal import Decimal
 
-from .core import (PICKABLE, S, DomainError, Replan, Retry, add_replan, add_stock, effective, find_stock, find_tag, insert,
-                   lock, lock_ids, lock_stock, move, one, parse_tag, quantity, repoint_allocation, setting,
+from .core import (PICKABLE, S, DomainError, Replan, Retry, add_replan, add_stock, effective, find_stock, find_tag,
+                   goods_target, insert,
+                   lock, lock_ids, lock_stock, move, one, open_writeoff, parse_tag, quantity, repoint_allocation, setting,
                    signal, tag_code, take_stock, update)
 
 COMMANDS = ("putaway", "print_tags", "tag_move", "opening")
@@ -42,15 +43,11 @@ def putaway(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=
         tgt_loc = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": to_location_id}, "Lokácia")
         if tgt_loc.kind == "tag" and tgt_loc.tag_item_id != src0.item_id:
             raise DomainError("wrong_item", f"Nálepka {tgt_loc.code} patrí inému artiklu")
-        if tgt_loc.kind == "cart":                    # design/08 4.1: na vozík iba zber jazdy s rezerváciou
-            raise DomainError("bad_location", f"{tgt_loc.code} je vozík — tovar naň ide iba zberom jazdy")
     if tgt_loc.id == src0.location_id:
         raise DomainError("bad_location", "Cieľ je tá istá lokácia")
-    if not tgt_loc.is_active or tgt_loc.warehouse_id != src0.warehouse_id:
-        raise DomainError("bad_location", f"Lokácia {tgt_loc.code} nie je aktívna v tom istom sklade")
-    tgt_eff = effective(c, tgt_loc.id)
-    if "loan" in (src_eff.effective_kind, tgt_eff.effective_kind):      # Z64: iba požičanie a vrátenie
+    if src_eff.effective_kind == "loan":                                # Z64: iba požičanie a vrátenie
         raise DomainError("bad_location", "Na lokáciu výpožičiek a z nej sa presúva iba požičaním a vrátením")
+    tgt_eff = goods_target(c, tgt_loc, src0.warehouse_id)              # M3: aj vozík a výpožičky
     tagging = tgt_loc.kind == "tag" and tgt_eff.effective_id == src_eff.effective_id
 
     # E11: pri označení na tej istej lokácii smie ísť aj rezervovaná časť — rezervácie sa zamknú pred zásobou
@@ -60,8 +57,19 @@ def putaway(c, ctx, *, stock_id, qty, to_location_id=None, reason=None, task_id=
             f"SELECT id FROM {S}.allocation WHERE stock_id = %(s)s AND status = 'open' ORDER BY id",
             {"s": src0.id})).values())
     tgt = find_stock(c, src0.lot_id, tgt_loc.id, None, src0.hold_code)
-    src = lock_stock(c, [src0.id] + ([tgt] if tgt else []))[src0.id]
+    # M2: čakajúci odpis manka (inventúra) patrí tovaru tejto lokácie — presunom by sa stratil a vznikol by tovar,
+    # ktorý fyzicky neexistuje. Odpis sa uplatní na všetky riadky artikla na lokácii, preto sa zamknú všetky.
+    wo = open_writeoff(c, src0.location_id, src0.item_id)
+    here = c.column(f"SELECT id FROM {S}.stock WHERE location_id = %(l)s AND item_id = %(i)s",
+                    {"l": src0.location_id, "i": src0.item_id}) if wo > 0 else []
+    rows = lock_stock(c, [src0.id] + here + ([tgt] if tgt else []))
+    src = rows[src0.id]
     free = src.qty - src.allocated_qty
+    if wo > 0:
+        free = min(free, max(sum(rows[i].qty - rows[i].allocated_qty for i in here) - wo, Decimal(0)))
+        if q > free:
+            raise DomainError("insufficient_stock", f"Na lokácii je voľných {free}, nie {q} — čaká odpis manka "
+                                                    f"{wo} z inventúry", data={"available": free, "writeoff": wo})
     if q > src.qty or (q > free and not tagging):
         raise DomainError("insufficient_stock", f"Na lokácii je voľných {free}, nie {q}")
     to_id = add_stock(c, ctx, src.warehouse_id, src.item_id, src.lot_id, q, location_id=tgt_loc.id,
@@ -118,15 +126,16 @@ def print_tags(c, ctx, *, warehouse_id, count):
 
 def tag_move(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id=None):
     """Presun celej nálepky: mení iba jej rodiča; zásoba ani rezervácie sa nemenia (Z29, Z31).
-    Na lokáciu, z ktorej sa nevychystáva, je presun povolený a rezervácie sa preplánujú (E2, Peter)."""
+    Na lokáciu, z ktorej sa nevychystáva, je presun povolený a rezervácie sa preplánujú (E2)."""
     code = parse_tag(c, tag_code)
     t0 = find_tag(c, code)
     if t0 is None:
         raise DomainError("not_found", f"Nálepka {code} nie je v systéme")
     tag = lock(c, "location", t0.id, "Nálepka")
     dest = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": to_location_id}, "Lokácia")
-    if dest.kind in ("tag", "cart", "loan") or dest.warehouse_id != tag.warehouse_id or not dest.is_active:
+    if dest.kind == "tag":
         raise DomainError("bad_location", f"Nálepku nemožno presunúť na {dest.code}")
+    goods_target(c, dest, tag.warehouse_id)
     if dest.id == tag.parent_id:
         return {"tag_id": tag.id, "moved": False}
     frm = tag.parent_id
@@ -142,7 +151,14 @@ def tag_move(c, ctx, *, tag_code, to_location_id, reason=None, count_location_id
             rid = add_replan(c, ctx, Replan(tag.warehouse_id, tag.id, a.item_id, a.id, "tag_moved"))
             if rid:
                 replans.append(rid)
-    return {"tag_id": tag.id, "moved": True, "from": frm, "to": dest.id, "replans": replans}
+    refilled = []
+    if dest.kind in PICKABLE and tag.parent_kind not in PICKABLE:     # M11: z príjmu na regál ako putaway (P4)
+        items = c.column(f"SELECT DISTINCT item_id FROM {S}.stock WHERE location_id = %(t)s AND hold_code IS NULL "
+                         "AND qty > allocated_qty", {"t": tag.id})
+        if items:
+            from .outbound import refill_short
+            refilled = refill_short(c, ctx, tag.warehouse_id, items)
+    return {"tag_id": tag.id, "moved": True, "from": frm, "to": dest.id, "replans": replans, "refilled": refilled}
 
 
 def opening(c, ctx, *, location_id, item_id, qty, migration_id, tag_code=None, best_before=None):
@@ -150,8 +166,7 @@ def opening(c, ctx, *, location_id, item_id, qty, migration_id, tag_code=None, b
     best_before = dátum spotreby prevádzanej dávky (P1)."""
     q = quantity(qty)
     loc = one(c, f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": location_id}, "Lokácia")
-    if loc.kind == "loan":
-        raise DomainError("bad_location", "Počiatočný stav nejde na lokáciu výpožičiek — požičia sa až potom")
+    goods_target(c, loc, loc.warehouse_id)       # M3: nie výpožičky (požičia sa až potom) ani vozík
     if setting(c, loc.warehouse_id, "live") == "1":
         raise DomainError("live", "Prevádzka je zapnutá — počiatočný stav sa už nedá zapisovať")
     target = loc

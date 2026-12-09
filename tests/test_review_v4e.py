@@ -1,4 +1,4 @@
-"""Nálezy recenzií v4e — regresné testy pre zmeny Z31–Z38 (02 kap. 8, v4f)."""
+"""Nálezy E (docs/decisions.md) — regresné testy pre zmeny Z31–Z38."""
 import uuid
 
 import pytest
@@ -75,7 +75,8 @@ def test_E4_shortage_waiting_for_replan_is_not_written_off_twice(world):
     for _ in range(2):
         cid = w.do("create_count", warehouse_id=w.wh, location_ids=[loc])["count_id"]
         w.do("count_scan", count_id=cid, location_id=loc, item_id=w.x, qty=3)
-        w.do("finish_location", count_id=cid, location_id=loc)
+        with w.deferred_replans():                                          # odpis ešte čaká (M1)
+            w.do("finish_location", count_id=cid, location_id=loc)
     with w.db.connect() as c:
         reqs = c.column(f"SELECT id FROM {S}.replan_request WHERE location_id = %(l)s AND status = 'open'", {"l": loc})
     assert len(reqs) == 1                                                   # druhé kolo: rozdiel 0

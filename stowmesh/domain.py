@@ -1,4 +1,4 @@
-"""Doménová vrstva — jediné miesto, cez ktoré sa zapisuje (design/05_viac_databaz.md, časti 3 a 7; v4: 02 kap. 8).
+"""Doménová vrstva — jediné miesto, cez ktoré sa zapisuje (docs/data-model.md; rozhodnutia Z…: docs/decisions.md).
 
 run() vykoná príkaz v jednej krátkej transakcii (B1):
   * Z8 — krok z čítačky (client_step_id) nesie odtlačok príkazu a obchodných argumentov; opakovanie s rovnakým
@@ -13,24 +13,29 @@ SQL je písané priamo (bez ORM); STOWMESH_SQL_LOG=1 vypíše každý odoslaný 
 """
 import hashlib
 import json
+import logging
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
 from . import (carts, counting, dispatch, issues, items, loans, orders, outbound, receipt, returns, runs, shipments,
                signals, space, stockops, waves)
-from .core import S, Ctx, DomainError, Retry, add_replan, insert, j, signal
+from .core import S, Ctx, DomainError, Retry, add_replan, insert, j, same_replan, signal
 from .db import DatabaseError, IntegrityError, is_retryable, is_unique_violation
 
 __all__ = ["run", "Ctx", "DomainError", "COMMANDS", "fingerprint", "_insert"]
 
 MAX_TRIES = 6
+log = logging.getLogger("stowmesh.domain")
 
 COMMANDS = {}
 for _mod in (items, orders, receipt, returns, issues, loans, stockops, outbound, carts, dispatch, shipments, counting,
              signals, waves, space):
     for _name in _mod.COMMANDS:
         COMMANDS[_name] = getattr(_mod, _name)
+
+INTERNAL = {_name: getattr(_mod, _name) for _mod in (waves, dispatch, outbound)   # časti iných krokov, nie v API
+            for _name in _mod.INTERNAL}
 
 _insert = insert      # testy a nástroje zakladajú kmeňové dáta priamo
 
@@ -50,8 +55,8 @@ def _canon(key, v):
     if isinstance(v, (int, float, Decimal)) or (isinstance(v, str) and "qty" in key):
         try:
             return str(Decimal(str(v)).quantize(Decimal("0.001")))
-        except Exception:  # noqa: BLE001 — nečíselný text ostane textom
-            return v.strip()
+        except Exception:  # noqa: BLE001 — nečíselný text ostane textom; obrovské číslo (M12) textom čísla
+            return v.strip() if isinstance(v, str) else str(v)
     if isinstance(v, str):
         return v.strip()
     if isinstance(v, (list, tuple)):
@@ -73,9 +78,11 @@ def fingerprint(command, kw):
 STEP_KEY = "step_scope = %(sc)s AND client_step_id = %(s)s"   # Z57 (K11): krok patrí zariadeniu alebo inboxu
 
 
-def _attempt(db, ctx, command, fn, fp, kw):
+def _attempt(db, ctx, command, fn, fp, kw, follow):
     with db.begin(snapshot=getattr(fn, "snapshot", False)) as c:
         c.allowed = _allowed(db, c)
+        c.new_replans = follow["replans"] = []
+        c.refills = follow["refills"] = {}
         runs.reset(c)
         step = ctx.client_step_id
         if step is not None:
@@ -118,15 +125,14 @@ def _after_reject(db, ctx, command, fp, err):
         c.allowed = _allowed(db, c)
         key = {"s": step, "sc": ctx.step_scope}
         prev = locked(c, "client_command", STEP_KEY, key) if step is not None else []
-        again = bool(prev) and prev[0].command == command and prev[0].fingerprint == fp and not prev[0].final
+        again = (bool(prev) and prev[0].command == command and prev[0].fingerprint == fp and not prev[0].final
+                 and json.loads(prev[0].result or "{}").get("code") == err.code)     # M23: nový dôvod = nové signály
         if not again:
             for s in err.signals:
                 signal(c, ctx, s.wh, s.location_id, s.item_id, s.kind, note=s.note)
         ids = []
         for r in err.replans:
-            rid = add_replan(c, ctx, r) or (r.allocation_id is not None and c.scalar(
-                f"SELECT MIN(id) FROM {S}.replan_request WHERE allocation_id = %(a)s AND status = 'open'",
-                {"a": r.allocation_id}))
+            rid = add_replan(c, ctx, r) or same_replan(c, r)
             if rid:
                 ids.append(rid)
         result = j({"status": "pending_replan", "code": err.code, "message": str(err), "replan_ids": ids,
@@ -144,16 +150,45 @@ def _after_reject(db, ctx, command, fp, err):
         return result
 
 
+def _follow_up(db, ctx, follow, result):
+    """Vedľajšie účinky potvrdeného kroku, každý vo vlastnej transakcii (krok sám je už potvrdený; chyba sa iba
+    zapíše do logu):
+      * M1 — požiadavky na preplánovanie, ktoré v kroku vznikli (cudzie rezervácie pri „Nenašiel som“, presun
+        nálepky, manko inventúry), sa spracujú hneď; nepodarené ostanú otvorené a vezme ich plánovač (wave_tick);
+      * M7 — dorezervovanie výdajok short po kroku, ktorý pridal použiteľnú zásobu; výsledok ide do "refilled"
+        (uložený výsledok kroku pre opakovanie ho nemá — dorezervovanie sa nezopakuje)."""
+    side = Ctx(user_id=ctx.user_id)
+    if not getattr(db, "defer_replans", False):
+        for rid in follow["replans"]:
+            try:
+                run(db, side, "process_replan", request_id=rid)
+            except Exception:  # noqa: BLE001 — vedľajší účinok nesmie zhodiť potvrdený krok
+                log.exception("process_replan %s po kroku zlyhal — ostáva otvorená pre plánovač", rid)
+    refilled = []
+    for wh, items in sorted(follow["refills"].items()):
+        try:
+            refilled += run(db, side, "refill", warehouse_id=wh, item_ids=sorted(items))["refilled"]
+        except Exception:  # noqa: BLE001
+            log.exception("dorezervovanie artiklov %s po kroku zlyhalo", sorted(items))
+    if follow["refills"] and isinstance(result, dict) and "refilled" in result:
+        result = {**result, "refilled": refilled}
+    return result
+
+
 def run(db, ctx, command, **kw):
     """Vykoná príkaz. Pri opakovanom client_step_id s rovnakým odtlačkom vráti uložený výsledok."""
-    fn = COMMANDS[command]
+    fn = COMMANDS.get(command) or INTERNAL[command]
     if ctx.device_id is not None and ctx.client_step_id is None:
         raise DomainError("step_required", "Krok zo zariadenia musí niesť ID kroku (Z8)")
+    if getattr(fn, "outer", False):          # príkaz z viacerých transakcií (plánovač) — každá časť cez run()
+        return j(fn(db, ctx, **kw))
     fp = fingerprint(command, kw) if ctx.client_step_id is not None else None
     unique_retried = False
+    follow = {"replans": [], "refills": {}}
     for attempt in range(MAX_TRIES):
         try:
-            return _attempt(db, ctx, command, fn, fp, kw)
+            result = _attempt(db, ctx, command, fn, fp, kw, follow)
+            return _follow_up(db, ctx, follow, result)
         except DomainError as e:
             if e.signals or e.replans:
                 res = _after_reject(db, ctx, command, fp, e)

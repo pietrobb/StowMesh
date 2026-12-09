@@ -66,9 +66,11 @@ def test_lend_return_part_lose_rest_over_http(h):
     status, body = h.cmd("jano", "lend", location_id=h.shelf, item_id=w.x, qty="2", ident="EXT-1", name="Technik")
     assert (status, body["error"]) == (403, "forbidden")                    # skladník bez roly lender nepožičia
     status, lent = h.cmd("vydajna", "lend", location_id=h.shelf, item_id=w.x, qty="2", ident="ext-1",
-                         name="Technik Ext", due_on=str(date.today() - timedelta(days=1)))
+                         name="Technik Ext", due_on=str(date.today() + timedelta(days=1)))
     assert status == 200, lent
     lid = lent["loan_id"]
+    with w.db.begin() as c:              # termín uplynul (termín v minulosti sa pri požičaní zadať nedá — M23)
+        c.execute(f"UPDATE {S}.loan SET due_on = %(d)s WHERE id = %(i)s", {"d": date.today() - timedelta(days=1), "i": lid})
 
     (b,) = h.get("vydajna", "/v1/borrowers", ident="EXT-1")[1]["rows"]
     assert (b["name"], b["open_loans"], b["overdue_loans"]) == ("Technik Ext", 1, 1)

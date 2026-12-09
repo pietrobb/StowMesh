@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../api.dart';
 import '../app_scope.dart';
 import '../connect_link.dart';
 import '../scan.dart';
@@ -170,7 +171,30 @@ class _ConnectScreenState extends State<ConnectScreen> with ScanListener {
                   controller: _server,
                   keyboardType: TextInputType.url,
                   style: const TextStyle(fontFamily: kStowMono, fontSize: 17),
-                  decoration: InputDecoration(labelText: t('connect.server'), hintText: 'http://10.0.0.5:8080'),
+                  decoration: InputDecoration(labelText: t('connect.server'), hintText: 'https://wms.example.com'),
+                ),
+                // token and PIN travel in plain text over http — say so before connecting
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _server,
+                  builder: (context, v, _) => v.text.trim().isNotEmpty &&
+                          ApiClient.normalizeBaseUrl(v.text).startsWith('http://')
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Row(
+                            key: const Key('connect.insecure'),
+                            children: [
+                              Icon(Icons.lock_open, color: c.onErrorContainer),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  t('connect.insecure'),
+                                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.onErrorContainer),
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : const SizedBox.shrink(),
                 ),
                 const SizedBox(height: 14),
                 TextField(

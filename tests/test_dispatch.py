@@ -1,5 +1,5 @@
 """Koniec výdajky: balíky, zabalenie s potvrdením do ERP, expedícia, zrušenie výdajky s vrátením tovaru
-z balíka a nová verzia dokladu z ERP (01 kap. 4.6–4.8, R2, R9, Z28). Oba dialekty, kontrolór po module."""
+z balíka a nová verzia dokladu z ERP (docs/behaviour.md 3.6, 3.7; R2, R9, Z28). Oba dialekty, kontrolór po module."""
 import json
 import threading
 import uuid

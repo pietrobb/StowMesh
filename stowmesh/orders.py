@@ -15,8 +15,14 @@ VERSION_OPEN = ("new", "allocated", "short", "released", "picking")
 
 def map_item(c, erp_system_id, erp_code):
     """R6: kód z ERP -> artikel; neznámy alebo nejednoznačný kód zastaví iba riadok (Z9)."""
-    ids = c.column(f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(erp)s AND erp_code = %(code)s",
-                   {"erp": erp_system_id, "code": erp_code})
+    sql = f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(erp)s AND erp_code = %(code)s"
+    p = {"erp": erp_system_id, "code": erp_code}
+    ids = c.column(sql, p)
+    if not ids:
+        # M5: väzbu kódu zakladá upsert_item pod zámkom systému ERP — tu sa počká na rozbehnutý upsert a kód sa
+        # prečíta znova; inak by riadok ostal error a jeho premapovanie by už nikto nespustil
+        lock(c, "erp_system", erp_system_id, "Systém ERP")
+        ids = c.column(sql, p)
     if len(ids) == 1:
         return ids[0], None
     return None, (f"Neznámy kód artikla {erp_code}" if not ids else f"Kód {erp_code} patrí {len(ids)} artiklom")
@@ -111,7 +117,7 @@ def _outbound_line(c, ctx, order_id, erp_system_id, no, erp_line_id, code, qty):
 
 
 def _header(customer_ref=None, ship_to=None, carrier_code=None, channel=None, due_at=None, attrs=None):
-    """Polia hlavičky výdajky, ktoré dodá adaptér ERP (design/08 W7, kap. 5.2): sklad ich neodhaduje."""
+    """Polia hlavičky výdajky, ktoré dodá adaptér ERP (docs/behaviour.md 3.5): sklad ich neodhaduje."""
     out = {}
     for name, v, n in (("customer_ref", customer_ref, 100), ("carrier_code", carrier_code, 20), ("channel", channel, 40)):
         if v is not None:
@@ -211,7 +217,7 @@ def _version_problems(order, old, new):
 
 def _version_need(c, order, old, new):
     """Potreba rezervácie po uplatnení novej verzie {item_id: qty} — kandidátov treba zamknúť spolu so zásobou
-    starých rezervácií jedným príkazom (v4f R5). Zmenený riadok: nové množstvo − rezervované − vychystané − nedodané
+    starých rezervácií jedným príkazom (R5). Zmenený riadok: nové množstvo − rezervované − vychystané − nedodané
     (zníženie uvoľní práve toľko, aby potreba bola 0); nový riadok so známym artiklom: celé množstvo."""
     out = {}
     for erp_line_id, code, qty in new:

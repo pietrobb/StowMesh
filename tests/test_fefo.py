@@ -1,4 +1,4 @@
-"""P1 (design/09): dátum spotreby dávky — príjem ho zapíše, rezervácia berie najskôr expirujúcu použiteľnú dávku,
+"""FEFO (docs/behaviour.md 3.3): dátum spotreby dávky — príjem ho zapíše, rezervácia berie najskôr expirujúcu použiteľnú dávku,
 prošlá (alebo kratšia ako pick_min_life_days) sa nerezervuje ani nevydá."""
 from datetime import timedelta
 

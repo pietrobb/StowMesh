@@ -1,4 +1,4 @@
-"""Priestorový model a trasa (design/08 kap. 6): vzdialenosť a čas medzi lokáciami a poradie zastávok jazdy.
+"""Priestorový model a trasa (docs/behaviour.md 3.5): vzdialenosť a čas medzi lokáciami a poradie zastávok jazdy.
 
 Model skladu = strom celkov (space), uzly (route_node) a hrany (route_edge) s metrami a/alebo sekundami, smerom
 a povolenými spôsobmi presunu. Lokácia sa do grafu dostane:
@@ -9,7 +9,7 @@ a povolenými spôsobmi presunu. Lokácia sa do grafu dostane:
 Najkratšia cesta (Dijkstra) beží nad stavmi (uzol, spôsob presunu): na uzle s transfer_s sa dá prestúpiť
 (napr. pešo → auto na parkovisku); začína a končí sa prvým spôsobom zo zoznamu. Optimalizuje sa čas.
 
-Sklad bez celkov model nemá — poradie je podľa walk_seq ako doteraz (design/08 zásada 6).
+Sklad bez celkov model nemá — poradie je podľa walk_seq ako doteraz (docs/behaviour.md 3.5).
 
 Výpočet je v Pythone a deterministický (rovnaké poradie na PG aj MSSQL, Linuxe aj Windows). Model sa drží
 v pamäti procesu podľa verzie modelu (nastavenie route_version, každá zmena dá novú); najkratšie cesty sa
@@ -324,7 +324,7 @@ def _solve(idx, d, s, e, deadline):
 
 
 def _solve_tree(m, locs, idx, d, s, e, deadline, depth=0):
-    """Nad EXACT_MAX zastávok sa celky neopúšťajú zbytočne (design/08 kap. 6.3): heuristika určí poradie celkov
+    """Nad EXACT_MAX zastávok sa celky neopúšťajú zbytočne (docs/behaviour.md 3.5): heuristika určí poradie celkov
     na danej úrovni stromu (podľa prvej návštevy), každý celok sa potom prejde celý a rovnako sa ide hlbšie."""
     if len(idx) <= EXACT_MAX:
         return _solve(idx, d, s, e, deadline)

@@ -1,4 +1,4 @@
-"""Výpožičky (Z64, design/11 kap. 5) a vybavenie mimo ERP (Z65): držiteľ s menom a ID, požičanie, vrátenie po
+"""Výpožičky (Z64, docs/behaviour.md 3.9) a vybavenie mimo ERP (Z65): držiteľ s menom a ID, požičanie, vrátenie po
 častiach aj poškodené, strata = výdaj, lokácia loan sa nerezervuje, nepresúva ani neinventarizuje, do ERP nič."""
 import json
 from datetime import date
@@ -239,7 +239,7 @@ def test_local_equipment_loss_sends_nothing(ln):
 
 
 def test_tagged_piece_lent_and_returned_by_tag(ln):
-    """design/11 kap. 6: kus s nálepkou (vŕtačka č. 5) sa požičia aj vráti skenom nálepky — späť do tej istej nálepky."""
+    """docs/behaviour.md 3.9: kus s nálepkou (vŕtačka č. 5) sa požičia aj vráti skenom nálepky — späť do tej istej nálepky."""
     w = ln
     drill = w.do("upsert_local_item", ctx=w.clerk_ctx, owner_id=w.own, sku="VRT-5", name="Vŕtačka č. 5",
                  tag_tracked=True)["item_id"]

@@ -1,4 +1,4 @@
-"""Nálezy code review v5 (5. 12. 2026, design/recenzie/v5_code_review_claude.md) — test PRECHÁDZA, KÝM CHYBA EXISTUJE; po oprave sa otočí na regresný
+"""Nálezy K (docs/decisions.md) — test PRECHÁDZA, KÝM CHYBA EXISTUJE; po oprave sa otočí na regresný
 (assert opisuje dnešné chybné správanie, komentár „chyba: správne …“ hovorí, čo má platiť).
 
 K1 (vysoké, OPRAVENÉ — regresný test): množstvo s viac ako 3 desatinnými miestami prešlo — DB ho zaokrúhlila v každom
@@ -11,8 +11,8 @@ K2 (vysoké, OPRAVENÉ — regresný test): správa so zlými údajmi (duplicitn
     mimo rozsahu, dlhé SKU) skončila výnimkou a zablokovala process_pending. Teraz rejected bad_payload, neznáma
     chyba failed s počítadlom, process_pending pokračuje; unikátnosť sa opakuje najviac raz.
 K4, K20, K21, K22 (dorovnanie stavov s ERP, Z34 — ZRUŠENÉ s dorovnaním): bod acked_through pri potvrdení mimo
-    poradia, sklad v správach, odmietnuté dorovnanie uviazne v sent, zásoba „čaká na prepočet“. Peter 6. 12. 2026:
-    žiadne automatické opravné doklady do ERP; zásobu s ERP porovnáva nástroj mimo WMS (02 Z61). Regresný test
+    poradia, sklad v správach, odmietnuté dorovnanie uviazne v sent, zásoba „čaká na prepočet“. Rozhodnutie:
+    žiadne automatické opravné doklady do ERP; zásobu s ERP porovnáva nástroj mimo WMS. Regresný test
     overí, že dorovnanie (príkazy, tabuľky, inbox, acked_through) vo WMS nie je.
 K6 (vysoké, OPRAVENÉ — regresný test): resend_receipt_part na časť, ktorá je ešte vo fronte (queued), pridal ďalšiu
     správu receipt.progress — ERP dostalo príjem viackrát. Teraz iba z rejected a iba kancelária/vedúci a každé
@@ -278,7 +278,9 @@ def test_K19_cancel_before_upsert_is_tombstone(world):
     r = send("outbound_order", "upsert", "V5-K19", 1, {"warehouse_code": "W1", "erp_doc_no": "V5-K19",
                                                        "lines": [["1", "X100", "1"]]})
     assert r["status"] == "superseded"
-    assert _q(w, f"SELECT id FROM {S}.outbound_order WHERE erp_doc_id = 'V5-K19'") == []
+    rows = _q(w, f"SELECT o.status, (SELECT COUNT(*) FROM {S}.outbound_line l WHERE l.order_id = o.id) AS n "
+                 f"FROM {S}.outbound_order o WHERE o.erp_doc_id = 'V5-K19'")
+    assert [(r.status, r.n) for r in rows] == [("cancelled", 0)]   # náhrobok je zrušená výdajka bez riadkov (M6)
 
 
 # ------------------------------------------------------------------ K2
@@ -892,7 +894,8 @@ def test_K14_count_shortage_lost_on_race(world, monkeypatch):
     oa, _, _ = _order(w, [("1", "V5C5", 4)])
     cid = w.do("create_count", warehouse_id=w.wh, location_ids=[L])["count_id"]
     w.do("count_scan", count_id=cid, location_id=L, item_id=iid, qty=1)
-    w.do("finish_location", count_id=cid, location_id=L)
+    with w.deferred_replans():                                      # súbeh sa robí na ručnom process_replan (M1)
+        w.do("finish_location", count_id=cid, location_id=L)
     req = _q(w, f"SELECT id, writeoff_qty FROM {S}.replan_request WHERE status = 'open' AND reason = 'count_shortage' "
                 "AND location_id = %(l)s", l=L)[0]
     assert req.writeoff_qty == 3

@@ -5,7 +5,7 @@ adapters. The full, generated description is at `/docs` (OpenAPI) of a running s
 every command. This page explains the parts that the generated description does not.
 
 ```
-python -m stowmesh.api serve --host 0.0.0.0 --port 8080   # --no-docs hides /docs and /openapi.json
+python -m stowmesh.api serve --host 127.0.0.1 --port 8080   # behind a TLS proxy; --docs enables /docs and /openapi.json
 ```
 
 ## 1. Authentication

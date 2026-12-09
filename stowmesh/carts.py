@@ -1,4 +1,4 @@
-"""Zber na vozík a triedenie pri batch (design/08 kap. 4, 4.1, 4.2).
+"""Zber na vozík a triedenie pri batch (docs/behaviour.md 3.5).
 
 Zber: zastávka jazdy = miesto × artikel so súčtom cez výdajky jazdy. Skladník na zastávke naskenuje miesto
 (alebo nálepku) a zoberie súčet; tovar ide na vozík aj s rezerváciami jednotlivých úloh (outbound.to_cart).
@@ -10,7 +10,7 @@ balíka → sort_item = pick z vozíka do balíka (až tu sa zvýši qty_picked 
 vozíku chýba, je manko na vozíku: pick_short úlohy s location_id vozíka (prepočet vozíka, zvyšok sa rezervuje
 inde) — rovnako ako manko na lokácii.
 
-Celky súbežne + spojenie (kap. 4, split_mode merge): každá časť zbiera do svojej prepravky (vozík), skladník ju
+Celky súbežne + spojenie (split_mode merge): každá časť zbiera do svojej prepravky (vozík), skladník ju
 odovzdá na mieste spojenia (drop_cart — jazda už nie je jeho rozrobená práca, „Ďalšia práca“ mu dá novú) a
 merge_order na mieste spojenia preloží tovar výdajky zo všetkých jej prepraviek do balíka. Výdajka je hotová až
 po spojení; kým niektorá časť nie je zozbieraná a odovzdaná, spojenie odmietne (parts_missing).
@@ -68,7 +68,7 @@ def collect_stop(c, ctx, *, run_id, item_id, qty, location_id=None, tag_code=Non
         x = min(r.rest, left)
         plan.append((r, x))
         left -= x
-    # zámky v poradí id výdajok (kap. 4.2), aby sa dve jazdy nezablokovali
+    # zámky v poradí id výdajok, aby sa dve jazdy nezablokovali
     for oid in sorted({r.order_id for r, _ in plan}):
         lock(c, "outbound_order", oid, "Výdajka")
     moves, ask = [], None

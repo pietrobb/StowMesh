@@ -1,7 +1,7 @@
 """Príjem (4.1): skeny do dávky otvorenej časti, čiastočné príjemky do ERP, potvrdenie, oprava skenu (Z12, Z35)."""
 import json
 
-from .core import (S, D, NOW, DomainError, DBNOW, add_stock, emit, find_tag, insert, location, lock, locked, move,
+from .core import (S, D, NOW, DomainError, DBNOW, add_stock, emit, find_tag, goods_target, insert, location, lock, locked, move,
                    new_status, one, parse_tag, quantity, require_role, set_status, take_stock, update)
 
 COMMANDS = ("receive", "correct_receipt", "close_receipt_part", "ack_receipt_part", "reject_receipt_part",
@@ -56,8 +56,9 @@ def receive_line(c, ctx, order, line, q, location_id, *, fifo_date, tag_code, ho
     """Príjem q na riadok (príjemka aj riadok zamknuté volajúcim) s daným blokovaním."""
     check_receivable(order, line)
     loc = loc or location(c, location_id)
-    if not loc.is_active or loc.warehouse_id != order.warehouse_id or loc.kind in ("tag", "loan"):
-        raise DomainError("bad_location", f"Lokácia {loc.code} nie je aktívna lokácia skladu príjemky")
+    if loc.kind == "tag":
+        raise DomainError("bad_location", f"Lokácia {loc.code} je nálepka — prijíma sa na lokáciu (s nálepkou)")
+    goods_target(c, loc, order.warehouse_id)
     target = loc.id
     tag_id = None
     if tag_code:
@@ -213,13 +214,14 @@ def ack_receipt_part(c, ctx, *, part_id, send_no=None):
     order, part = _lock_part(c, part_id)
     if _stale(part, send_no):
         return {"part_id": part.id, "status": part.status, "stale": True, "send_no": part.send_no}
+    # M8: odmietnutá aj mŕtva správa časti sa uzavrie ako resolved — inak by navždy blokovala receipt.closed
+    # a jedinou cestou by bolo requeue, teda druhé zaúčtovanie v ERP
+    m = _part_message(c, part) if part.status in ("queued", "rejected", "confirmed") else None
+    if m is not None and m.status in ("rejected", "dead"):
+        update(c, "outbox_message", m.id, {"status": "resolved", "resolved_by": ctx.user_id, "lease_token": None,
+                                           "resolved_note": f"Časť príjmu potvrdená (správa bola {m.status})"})
     if part.status == "confirmed":
         return {"part_id": part.id, "status": "confirmed", "already": True}
-    if part.status == "rejected":
-        m = _part_message(c, part)
-        if m is not None and m.status in ("rejected", "dead"):
-            update(c, "outbox_message", m.id, {"status": "resolved", "resolved_by": ctx.user_id, "lease_token": None,
-                                               "resolved_note": "Časť príjmu potvrdená po odmietnutí"})
     set_status(c, ctx, "receipt_part", part.id, part.status, "confirmed", extra={"confirmed_at": DBNOW})
     n = c.execute(f"UPDATE {S}.lot SET erp_confirmed_at = {NOW[c.dialect]} "
                   "WHERE receipt_part_id = %(p)s AND erp_confirmed_at IS NULL", {"p": part.id})

@@ -1,4 +1,4 @@
-"""Jazdy vychystávania a ich vlny (design/08 W1, W3, W4): väzba úloh na jazdy, stav jazdy a vlny.
+"""Jazdy vychystávania a ich vlny (docs/behaviour.md 3.5): väzba úloh na jazdy, stav jazdy a vlny.
 
 Úloha (riadok výdajky) ostáva jednotkou práce s pevným ID; jazda úlohy iba zoskupí, zoradí a pridelí. Kroky
 vychystania (pick, pick_short, …) o jazde nič nevedia — tasks.py si iba poznamená, ktorej jazdy sa krok dotkol,

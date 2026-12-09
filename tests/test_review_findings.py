@@ -1,4 +1,4 @@
-"""Nálezy externej recenzie v3 (2. 12. 2026) — po úprave v4 regresné testy: overujú SPRÁVNE správanie."""
+"""Nálezy F/C/L (docs/decisions.md) — regresné testy: overujú SPRÁVNE správanie."""
 import threading
 import uuid
 from decimal import Decimal

@@ -1,4 +1,4 @@
--- Stowmesh — schéma v4 pre PostgreSQL 15+ (návrh v4f, design/02_datovy_model.md kap. 8, Z1–Z38).
+-- Stowmesh — schéma v4 pre PostgreSQL 15+ (popis: docs/data-model.md, rozhodnutia Z…: docs/decisions.md).
 -- Zdroj pravdy (nič sa negeneruje). Každú zmenu urobiť aj v schema.mssql.sql;
 -- tests/test_schema_parity.py porovná katalógy oboch databáz po inštalácii.
 
@@ -121,7 +121,7 @@ CREATE TABLE stowmesh.parcel_type (
     CONSTRAINT parcel_type_pkey PRIMARY KEY (code)
 );
 
--- design/08 kap. 6.1: spôsob presunu (pešo, vozík, VZV, auto …); zoznam si určí prevádzka
+-- docs/behaviour.md 3.5: spôsob presunu (pešo, vozík, VZV, auto …); zoznam si určí prevádzka
 CREATE TABLE stowmesh.travel_mode (
     code VARCHAR(20) NOT NULL,
     name VARCHAR(200) NOT NULL,
@@ -130,7 +130,7 @@ CREATE TABLE stowmesh.travel_mode (
     CONSTRAINT travel_mode_ck1 CHECK (code ~ '^[A-Za-z0-9_]{1,20}$')
 );
 
--- design/08 W5: typ vozíka (priehradky pri cluster, limity); vozík = lokácia druhu cart s typom
+-- docs/behaviour.md 3.5: typ vozíka (priehradky pri cluster, limity); vozík = lokácia druhu cart s typom
 CREATE TABLE stowmesh.cart_type (
     code VARCHAR(20) NOT NULL,
     name VARCHAR(200) NOT NULL,
@@ -233,7 +233,7 @@ CREATE TABLE stowmesh.api_token (
 
 CREATE INDEX api_token_session ON stowmesh.api_token (session_id);
 
--- design/08 kap. 3.1: šablóna vlny = kedy sa uvoľní (ručne, v časoch, pri počte, priebežne, podľa odvozu).
+-- docs/behaviour.md 3.5: šablóna vlny = kedy sa uvoľní (ručne, v časoch, pri počte, priebežne, podľa odvozu).
 -- Ktoré výdajky do nej patria, určujú pravidlá vychystávania (pick_rule, parameter wave).
 CREATE TABLE stowmesh.wave_template (
     id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),
@@ -255,7 +255,7 @@ CREATE TABLE stowmesh.wave_template (
     CONSTRAINT wave_template_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 );
 
--- design/08 kap. 5.1: plán odvozov prepravcov (použije sa, keď doklad z ERP nemá čas odoslania)
+-- docs/behaviour.md 3.5: plán odvozov prepravcov (použije sa, keď doklad z ERP nemá čas odoslania)
 CREATE TABLE stowmesh.carrier_departure (
     id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -270,7 +270,7 @@ CREATE TABLE stowmesh.carrier_departure (
     CONSTRAINT carrier_departure_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 );
 
--- design/08 W1: vlna = skupina výdajok uvoľnená naraz (aj priebežné uvoľnenie zakladá vlnu — spätná stopa)
+-- docs/behaviour.md 3.5: vlna = skupina výdajok uvoľnená naraz (aj priebežné uvoľnenie zakladá vlnu — spätná stopa)
 CREATE TABLE stowmesh.wave (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -298,7 +298,7 @@ CREATE TABLE stowmesh.wave (
 
 CREATE INDEX wave_live ON stowmesh.wave (warehouse_id, status) WHERE status IN ('open', 'released', 'picking');
 
--- design/08 W6, kap. 7: zásielka = výdajky s rovnakým kľúčom (pick_group_key) pri zlučovaní pick a vyššom.
+-- docs/behaviour.md 3.5: zásielka = výdajky s rovnakým kľúčom (pick_group_key) pri zlučovaní pick a vyššom.
 -- group_key = odtlačok kľúča (SHA-256); otvorená zásielka s kľúčom je najviac jedna, výdajky ďalších vĺn sa k nej
 -- pridajú. handling_unit a parcel: zásielka odchádza celá naraz, carrier_doc_no = doklad prepravcu.
 CREATE TABLE stowmesh.shipment (
@@ -321,7 +321,7 @@ CREATE TABLE stowmesh.shipment (
 
 CREATE UNIQUE INDEX shipment_open_key ON stowmesh.shipment (warehouse_id, group_key) WHERE status = 'open';
 
--- design/08 kap. 6.1: priestorový celok — strom ľubovoľnej hĺbky (areál → budova → hala → ulička …), úrovne si
+-- docs/behaviour.md 3.5: priestorový celok — strom ľubovoľnej hĺbky (areál → budova → hala → ulička …), úrovne si
 -- sklad pomenuje sám (level_name). inner_rule = ako sa odvodí vnútro celku, kým ho sklad nezadá grafom:
 -- graph (uzly a hrany), fixed (pevný čas/metre), sequence (walk_seq × krok), coords (súradnice lokácií a uzlov).
 CREATE TABLE stowmesh.space (
@@ -390,13 +390,13 @@ CREATE TABLE stowmesh.location (
 
 CREATE INDEX location_space ON stowmesh.location (space_id) WHERE space_id IS NOT NULL;
 
--- E14: kód nálepky je jedinečný naprieč skladmi (štítok vytlačený pre W1 použitý vo W2)
+-- E14: kód nálepky je jedinečný naprieč skladmi (štítok vytlačený pre jeden sklad použitý v inom)
 CREATE UNIQUE INDEX location_tag_code ON stowmesh.location (code) WHERE kind = 'tag';
 
 -- nálepky pod lokáciou regálu (inventúra celej lokácie, vychystanie z ľubovoľnej nálepky)
 CREATE INDEX location_parent ON stowmesh.location (parent_id) WHERE parent_id IS NOT NULL;
 
--- design/08 kap. 6.1: uzol cesty v celku (dvere, koniec uličky, rampa, výťah, prestup, miesto pred regálom).
+-- docs/behaviour.md 3.5: uzol cesty v celku (dvere, koniec uličky, rampa, výťah, prestup, miesto pred regálom).
 -- is_entry = vstup do celku zvonku; transfer_s = čas prestupu medzi spôsobmi presunu na tomto mieste.
 -- Lokácia sa k uzlu viaže cez location.node_id (najvyšší detail: každá lokácia pri svojom uzle).
 CREATE TABLE stowmesh.route_node (
@@ -819,7 +819,7 @@ CREATE INDEX lot_inbound_line ON stowmesh.lot (inbound_line_id) WHERE inbound_li
 -- receipt_part_id prvý: potvrdenie časti príjmu (UPDATE lot ... WHERE receipt_part_id) by inak prechádzalo celú tabuľku
 CREATE UNIQUE INDEX lot_part ON stowmesh.lot (receipt_part_id, inbound_line_id, best_before) NULLS NOT DISTINCT WHERE receipt_part_id IS NOT NULL;
 
--- design/08 W2: pravidlá vychystávania. Zmena = nová sada (rule_set) celá naraz; stará dostane valid_to.
+-- docs/behaviour.md 3.5: pravidlá vychystávania. Zmena = nová sada (rule_set) celá naraz; stará dostane valid_to.
 -- Riadky sa nemenia, jazda si pamätá pravidlo, s ktorým vznikla.
 CREATE TABLE stowmesh.pick_rule (
     id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),
@@ -844,7 +844,7 @@ CREATE TABLE stowmesh.pick_rule (
     CONSTRAINT pick_rule_created_by_fkey FOREIGN KEY(created_by) REFERENCES stowmesh.app_user (id)
 );
 
--- design/08 W3: jazda = práca jedného skladníka (úlohy v poradí trasy). after_run_id: postupné delenie po celkoch —
+-- docs/behaviour.md 3.5: jazda = práca jedného skladníka (úlohy v poradí trasy). after_run_id: postupné delenie po celkoch —
 -- jazda sa dá vziať, až keď je predchádzajúca časť hotová.
 CREATE TABLE stowmesh.pick_run (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
@@ -896,7 +896,7 @@ CREATE INDEX pick_run_live ON stowmesh.pick_run (warehouse_id, status, priority 
 
 CREATE INDEX pick_run_assigned ON stowmesh.pick_run (assigned_to) WHERE status IN ('assigned', 'in_progress');
 
--- design/08 kap. 3.2: kde smie skladník brať jazdy (bez riadku = všade)
+-- docs/behaviour.md 3.5: kde smie skladník brať jazdy (bez riadku = všade)
 CREATE TABLE stowmesh.work_scope (
     id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1),
     user_id INTEGER NOT NULL,
@@ -965,12 +965,12 @@ CREATE INDEX task_assigned ON stowmesh.task (assigned_to) WHERE status IN ('assi
 
 CREATE INDEX task_open ON stowmesh.task (warehouse_id, kind, priority DESC) WHERE status IN ('open', 'assigned', 'in_progress');
 
--- úloha vychystania = práca na riadku výdajky (recenzia v4f 4.1): najviac jedna živá na riadok
+-- úloha vychystania = práca na riadku výdajky (Z39): najviac jedna živá na riadok
 CREATE UNIQUE INDEX task_pick_line ON stowmesh.task (outbound_line_id) WHERE kind = 'pick' AND status IN ('open', 'assigned', 'in_progress');
 
 -- Z33: move_seq zvýši každá zmena qty (rezervácia nie) — Σ move_seq riadkov (lokácia, artikel) = verzia obsahu.
 -- Z31/E12: v nálepke iba jej artikel (tag_item_id + zložený FK na location).
--- design/08 W6: v spoločnom balíku zásielky (parcel.shipment_id) nesie riadok zásoby výdajku (outbound_order_id).
+-- docs/behaviour.md 3.5: v spoločnom balíku zásielky (parcel.shipment_id) nesie riadok zásoby výdajku (outbound_order_id).
 CREATE TABLE stowmesh.stock (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1296,7 +1296,7 @@ CREATE INDEX tag_move_tag ON stowmesh.tag_move (tag_id, moved_at);
 
 CREATE INDEX tag_move_from ON stowmesh.tag_move (from_parent_id, moved_at);
 
--- Z64: výpožička (design/11 kap. 5) — zásoba leží na lokácii druhu loan, kto ju má, eviduje tento riadok
+-- Z64: výpožička (docs/behaviour.md 3.9) — zásoba leží na lokácii druhu loan, kto ju má, eviduje tento riadok
 CREATE TABLE stowmesh.loan (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     warehouse_id SMALLINT NOT NULL,
@@ -1331,7 +1331,7 @@ CREATE INDEX loan_open_item ON stowmesh.loan (item_id, warehouse_id) WHERE statu
 
 CREATE INDEX loan_borrower ON stowmesh.loan (borrower_id, created_at);
 
--- Z63: výdaj bez dokladu z ERP (design/11 kap. 4); riadky výdaja = pohyby issue.
+-- Z63: výdaj bez dokladu z ERP (docs/behaviour.md 3.9); riadky výdaja = pohyby issue.
 -- erp_system_id NULL = artikle vlastníka bez ERP (do ERP nejde nič); loan_id = strata požičanej veci (Z64)
 CREATE TABLE stowmesh.stock_issue (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),

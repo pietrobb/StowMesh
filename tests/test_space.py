@@ -1,4 +1,4 @@
-"""Priestorový model a trasa (design/08 kap. 6, etapa E2): import a export modelu, spresnenie jedného celku,
+"""Priestorový model a trasa (docs/behaviour.md 3.5, etapa 2): import a export modelu, spresnenie jedného celku,
 cesta medzi budovami s prestupom, kontroly modelu, šablóna bloku uličiek, poradie lokácií z modelu a delenie
 jazdy po celkoch ľubovoľnej úrovne. Oba dialekty, rovnaký výsledok."""
 import heapq
@@ -491,7 +491,7 @@ def test_csv_export_import_roundtrip(sw):
 
 @pytest.mark.parametrize("created", [("A", "B"), ("B", "A")], ids=["a_first", "b_first"])
 def test_allocation_by_distance_within_days(sw, created):
-    # design/08 kap. 6.4: artikel A je iba pri S-DOCK; B je v S2A (druhá budova, staršia dávka) a v S1A (vedľa
+    # docs/behaviour.md 3.5: artikel A je iba pri S-DOCK; B je v S2A (druhá budova, staršia dávka) a v S1A (vedľa
     # S-DOCK, o deň novšia). FIFO berie S2A; vzdialenosť s tolerancou 0 dní tiež, s tolerancou 1 deň S1A.
     # Výsledok nesmie závisieť od poradia založenia artiklov (id): zastávka A bez výberu platí aj pre B.
     w, L = sw, sw.L

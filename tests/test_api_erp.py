@@ -125,7 +125,7 @@ def test_commands_limited_to_own_erp(api):
     def cancel(token):
         return api.post("/v1/commands/cancel_order", token, step_id=str(uuid.uuid4()), order_id=oid, reason="test")
 
-    assert cancel(api.adapter2).json()["error"] == "forbidden"
+    assert cancel(api.adapter2).json()["error"] == "not_found"               # cudzí doklad = neexistujúci
     assert cancel(api.unbound).json()["error"] == "erp_binding_required"
     assert cancel(api.adapter).json()["status"] == "cancelled"
     r = api.post("/v1/commands/cancel_order", api.adapter2, step_id=str(uuid.uuid4()), order_id=999999, reason="x")

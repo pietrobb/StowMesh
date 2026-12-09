@@ -1,4 +1,4 @@
-"""Výdaj bez dokladu z ERP (Z63, design/11 kap. 4): dôvod, voľná a blokovaná zásoba, rezervovaná nie, všetko alebo
+"""Výdaj bez dokladu z ERP (Z63, docs/behaviour.md 3.9): dôvod, voľná a blokovaná zásoba, rezervovaná nie, všetko alebo
 nič, správa stock.issued, vlastník bez ERP, vypínač, rola, opakovanie kroku."""
 import json
 import uuid

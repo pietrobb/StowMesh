@@ -6,7 +6,7 @@ funkcie a typov v PARAMS — popis API (OpenAPI) tak ukazuje presné polia každ
 step_id je povinné vždy (B2, Z8): opakovanie s rovnakými údajmi vráti pôvodný výsledok s "replayed": true,
 rovnaké step_id s inými údajmi je chyba step_conflict. Neznáme pole = chyba (nič sa potichu neignoruje).
 
-Mapa rola → príkaz je tu (02 kap. 8: „mapa rola → operácia bude v aplikácii“); doména navyše sama overuje roly
+Mapa rola → príkaz je tu; doména navyše sama overuje roly
 pri inventúre (Z1, Z5). Výsledok „čaká na preplánovanie“ (Z38) vráti 202 — klient po spracovaní
 požiadaviek (process_replan) zopakuje krok s tým istým step_id.
 """
@@ -89,7 +89,7 @@ ROLES = {
     "answer_check": FLOOR,
     "report_signal": FLOOR,
     "found_here": FLOOR,
-    # vlny, jazdy a pravidlá vychystávania (design/08)
+    # vlny, jazdy a pravidlá vychystávania (docs/behaviour.md 3.5)
     "set_setting": ("office", "supervisor", "admin"),
     "set_pick_rules": ("office", "supervisor", "admin"),
     "upsert_wave_template": ("office", "supervisor", "admin"),
@@ -105,7 +105,7 @@ ROLES = {
     "start_run": ("picker", "supervisor"),
     "leave_run": ("picker", "supervisor"),
     "assign_run": ("supervisor",),
-    # priestorový model (design/08 kap. 6)
+    # priestorový model (docs/behaviour.md 3.5)
     "upsert_travel_mode": ("supervisor", "admin"),
     "import_space_model": ("supervisor", "admin"),
     "generate_layout": ("supervisor", "admin"),
@@ -115,14 +115,15 @@ ROLES = {
 # množstvo a miera: konečné, najviac 3 desatinné miesta ako stĺpce NUMERIC(…, 3) (K1); rozsah a znamienko
 # overí doména (core.quantity), tá istá kontrola platí pre inbox a skripty
 QTY = Annotated[Decimal, Field(allow_inf_nan=False, max_digits=15, decimal_places=3)]
+INT = Annotated[int, Field(ge=-2**63, le=2**63 - 1)]      # M12: celé číslo v rozsahu BIGINT (inak 500)
 DOC_LINE = tuple[str, str, QTY]              # (riadok v ERP, kód artikla v ERP, množstvo)
 
 
 class IssueLine(BaseModel):
     """Riadok výdaja bez dokladu (Z63); hold = kód blokovania, ak sa vydáva blokovaná zásoba."""
     model_config = ConfigDict(extra="forbid")
-    location_id: int
-    item_id: int
+    location_id: INT
+    item_id: INT
     qty: QTY
     hold: str | None = None
 
@@ -136,12 +137,12 @@ def _list(t, n=MAX_LIST):
 
 
 PARAMS = {
-    "count_id": int, "count_location_id": int, "device_id": int, "erp_system_id": int,
-    "inbound_line_id": int, "item_id": int, "location_id": int, "migration_id": int, "order_id": int,
-    "parcel_id": int, "part_id": int, "request_id": int, "stock_id": int, "task_id": int,
-    "to_location_id": int, "warehouse_id": int, "shipment_id": int, "carrier_doc_no": str,
-    "count": int, "limit": int, "priority": int, "erp_version": int,
-    "send_no": int,
+    "count_id": INT, "count_location_id": INT, "device_id": INT, "erp_system_id": INT,
+    "inbound_line_id": INT, "item_id": INT, "location_id": INT, "migration_id": INT, "order_id": INT,
+    "parcel_id": INT, "part_id": INT, "request_id": INT, "stock_id": INT, "task_id": INT,
+    "to_location_id": INT, "warehouse_id": INT, "shipment_id": INT, "carrier_doc_no": str,
+    "count": INT, "limit": INT, "priority": INT, "erp_version": INT,
+    "send_no": INT,
     "qty": QTY, "from_qty": QTY, "seen_qty": QTY,
     "erp_doc_id": str, "erp_doc_no": str, "tag_code": str, "sscc": str, "parcel_type_code": str, "reason": str,
     "note": str, "kind": str, "mode": str, "scope": str, "question": str, "entry_method": str, "tracking": str,
@@ -152,12 +153,12 @@ PARAMS = {
     "fifo_date": date, "best_before": date,
     "lines": _list(list[DOC_LINE]),
     "issue_lines": _list(list[IssueLine], 100), "recipient": str,
-    "loan_id": int, "borrower_id": int, "owner_id": int, "ident": str, "due_on": date,
+    "loan_id": INT, "borrower_id": INT, "owner_id": INT, "ident": str, "due_on": date,
     "barcodes": _list(list[str]),
-    "location_ids": _list(list[int]),
-    # vlny a priestor (design/08)
-    "wave_id": int, "run_id": int, "user_id": int, "slots": int, "min_orders": int, "max_wait_min": int,
-    "lead_min": int,
+    "location_ids": _list(list[INT]),
+    # vlny a priestor (docs/behaviour.md 3.5)
+    "wave_id": INT, "run_id": INT, "user_id": INT, "slots": INT, "min_orders": INT, "max_wait_min": INT,
+    "lead_min": INT,
     "value": str, "release_mode": str, "times": str, "days": str, "carrier_code": str, "template_code": str,
     "travel_mode": str, "cart_code": str,
     "max_volume_l": QTY, "max_weight_kg": QTY,
@@ -166,10 +167,11 @@ PARAMS = {
     "customer_ref": str, "channel": str,
     "ship_to": dict, "attrs": dict,
     "rules": _list(list[dict]),
-    "order_ids": _list(list[int]),
+    "order_ids": _list(list[INT]),
     "zone_codes": _list(list[str]), "space_codes": _list(list[str]),
-    "speed_mps": Decimal, "model": dict, "csv": dict[str, str], "template": dict, "parent_code": str, "start_code": str,
-    "step": int,
+    "speed_mps": Annotated[Decimal, Field(allow_inf_nan=False)], "model": dict, "csv": dict[str, str],
+    "template": dict, "parent_code": str, "start_code": str,
+    "step": INT,
 }
 
 AREA = {"items": "kmeňové dáta", "orders": "ERP doklady", "receipt": "príjem", "returns": "vratky", "issues": "výdaj bez dokladu", "loans": "výpožičky", "stockops": "zásoba", "outbound": "vychystanie", "carts": "vychystanie",
@@ -197,24 +199,31 @@ def check_erp_scope(db, who, name, roles, kw):
     musí mať token viazaný (inak by adaptér jedného ERP menil doklady iného)."""
     if who.erp_system_id is None and (who.roles & roles) != {"integration"}:
         return
-    target = kw.get("erp_system_id")
+    target, looked_up = kw.get("erp_system_id"), False
     if target is None and name in ERP_TARGET:
         with db.connect() as c:
-            target = c.scalar(ERP_TARGET[name], kw)
+            target, looked_up = c.scalar(ERP_TARGET[name], kw), True
     if target is None:
         return                                   # príkaz bez systému ERP, alebo doklad neexistuje (rozhodne doména)
     if who.erp_system_id is None:
         raise ApiError(403, "erp_binding_required", "Token adaptéra nie je viazaný na systém ERP (service --erp)")
     if target != who.erp_system_id:
         log.warning("zamietnuté: %s cudzí systém ERP %s (token %s)", name, target, who.erp_system_id)
-        raise ApiError(403, "forbidden", f"Doklad patrí inému systému ERP ({target})")
+        if looked_up:                            # M22: cudzí doklad ako neexistujúci (rovnako ako čítanie)
+            raise ApiError(404, "not_found", "Doklad neexistuje")
+        raise ApiError(403, "forbidden", "Adaptér smie iba doklady svojho systému ERP")
+
+
+# povinné cez HTTP, hoci doména má predvolenú hodnotu: „Nenašiel som“ platí pre miesto, kde skladník stojí —
+# bez location_id by sa uplatnilo na prvé miesto úlohy, ktoré mohol ešte nevidieť (M21, zvyšok K15)
+REQUIRED = {"pick_short": {"location_id"}}
 
 
 def request_model(name, fn):
     fields = {"step_id": (UUID, ...), "client_time": (datetime | None, None)}
     for p in list(inspect.signature(fn).parameters.values())[2:]:
         typ = PARAMS[p.name]
-        if p.default is inspect.Parameter.empty:
+        if p.default is inspect.Parameter.empty or p.name in REQUIRED.get(name, ()):
             fields[p.name] = (typ, ...)
         else:
             fields[p.name] = (typ | None if p.default is None else typ, p.default)

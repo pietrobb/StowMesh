@@ -1,4 +1,4 @@
-"""Zásielky (design/08 kap. 7, W6): výdajky s rovnakým kľúčom pick_group_key pri zlučovaní pick a vyššom.
+"""Zásielky (docs/behaviour.md 3.5): výdajky s rovnakým kľúčom pick_group_key pri zlučovaní pick a vyššom.
 
 - pick: výdajky zásielky sa vychystajú spolu (jedna jazda / vlna), balíky aj odoslanie sú po výdajkách;
 - handling_unit: balíky zvlášť, ale zásielka odchádza celá naraz (jedna paleta / odvoz, doklad prepravcu);

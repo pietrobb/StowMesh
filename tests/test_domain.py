@@ -1,4 +1,4 @@
-"""Doménová vrstva v4 na PostgreSQL 17 aj SQL Server 2022 — ten istý test, oba dialekty (05, časť 8).
+"""Doménová vrstva na PostgreSQL 17 aj SQL Server 2022 — ten istý test, oba dialekty.
 
 Spustenie: tools\\test_dbs.cmd (kontajnery) a potom .venv\\Scripts\\python -m pytest tests
 """
@@ -150,7 +150,8 @@ def test_count_shortage_on_allocation_goes_to_replan(world):
     assert w.stock(loc, w.x) == (5, 5)                                  # celá zásoba lokácie rezervovaná
     cid = w.do("create_count", warehouse_id=w.wh, location_ids=[loc])["count_id"]
     w.do("count_scan", count_id=cid, location_id=loc, item_id=w.x, qty=2)
-    res = w.do("finish_location", count_id=cid, location_id=loc)
+    with w.deferred_replans():                                          # medzistav pred preplánovaním (M1)
+        res = w.do("finish_location", count_id=cid, location_id=loc)
     assert res["changes"][0]["deferred"] == "3"
     assert w.stock(loc, w.x)[0] == 5                                    # zatiaľ nič neodpísané z rezervovaného
     with w.db.connect() as c:

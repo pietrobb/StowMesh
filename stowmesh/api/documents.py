@@ -170,7 +170,7 @@ SELECT r.id AS run_id, r.part_no, r.status, r.assigned_to, r.cart_location_id, c
     for k in ("ship_to", "attrs"):
         if isinstance(out[k], str):                          # JSON prichádza ako text (db.py)
             out[k] = json.loads(out[k])
-    # časti výdajky (jazdy); pri spojení (design/08 kap. 4) je časť pripravená, keď je všetko na vozíku a vozík
+    # časti výdajky (jazdy); pri spojení (docs/behaviour.md 3.5) je časť pripravená, keď je všetko na vozíku a vozík
     # odovzdaný na mieste spojenia
     out_parts = [{**row_out(r), "ready": r.status in ("done", "cancelled") or (
                   r.on_shelves == 0 and r.cart_dropped_at is not None)} for r in parts]
@@ -180,7 +180,7 @@ SELECT r.id AS run_id, r.part_no, r.status, r.assigned_to, r.cart_location_id, c
 
 # ------------------------------------------------------------------ zásielky
 
-@router.get("/shipments/{shipment_id}", summary="Zásielka (design/08 W6): výdajky a balíky, ktoré odchádzajú spolu")
+@router.get("/shipments/{shipment_id}", summary="Zásielka (docs/behaviour.md 3.5): výdajky a balíky, ktoré odchádzajú spolu")
 def shipment(shipment_id: int, request: Request, who: Principal = Depends(staff)):
     p = {"s": shipment_id}
     with request.app.state.db.connect() as c:

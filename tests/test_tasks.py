@@ -1,4 +1,4 @@
-"""Úlohy vychystania (recenzia v4f bod 4.1): stabilné ID práce pre čítačku. Úloha = riadok výdajky; prežije
+"""Úlohy vychystania (Z39): stabilné ID práce pre čítačku. Úloha = riadok výdajky; prežije
 „Nenašiel som“ a preplánovanie, uzavrie sa po vychystaní, zrušení alebo nedodaní. Oba dialekty, kontrolór po module."""
 import uuid
 

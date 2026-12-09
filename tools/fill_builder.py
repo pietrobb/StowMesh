@@ -806,7 +806,7 @@ def verify(dialect, db, target, label="cieľ"):
         bad, slow = {}, []
         for name, sql in CHECKS.items():
             t1 = time.time()
-            ids = c.column(sql)
+            ids = c.column(sql[c.dialect] if isinstance(sql, dict) else sql)
             if ids:
                 bad[name] = ids[:10]
             slow.append((time.time() - t1, name))

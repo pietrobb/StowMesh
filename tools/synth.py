@@ -9,7 +9,7 @@ v CI spadne, stačí seed a parametre a chyba sa zopakuje doma.
     .venv\\Scripts\\python tools\\synth.py bulk --size medium --seed 7            # hromadne do stowmesh_synth
     .venv\\Scripts\\python tools\\synth.py domain --size small --seed 3 --only pg # cez doménové príkazy
     .venv\\Scripts\\python tools\\synth.py bulk --size large --set days=400       # veľký sklad, kratšia história
-    .venv\\Scripts\\python tools\\synth.py show --profile books --size small      # iný druh skladu (design/09)
+    .venv\\Scripts\\python tools\\synth.py show --profile books --size small      # iný druh skladu (tools/synth_profiles.py)
 
 Profil (tools/synth_profiles.py) = druh prevádzky: artikle, zóny, odberatelia a kanály, prepravcovia, vozíky a pravidlá
 vychystávania; veľkosť = koľko toho je. Nižšie opísaný sklad je profil parts (autodiely).
@@ -465,7 +465,7 @@ class Order:
     cancel: str | None            # None | "before" | "during"
     parcels: int
     sscc: list
-    channel: str | None = None    # hlavička z ERP (design/08 W7)
+    channel: str | None = None    # hlavička z ERP (docs/behaviour.md 3.5)
     carrier: str | None = None
     due_at: datetime | None = None
     attrs: dict | None = None
@@ -1133,7 +1133,7 @@ def _rule_places(prof):
 
 
 def configure(db, sc):
-    """Nastavenie vychystávania umelého skladu (design/08) doménovými príkazmi: spôsob presunu, priestorový model
+    """Nastavenie vychystávania umelého skladu (docs/behaviour.md 3.5) doménovými príkazmi: spôsob presunu, priestorový model
     (hala s príjmom a blok regálov pre každú zónu, walk_seq z modelu), typy vozíkov, odvozy prepravcov, šablóny
     vĺn, nastavenia a pravidlá. Lokáciu príjmu DOCK-01 založí, ak chýba (hromadné naplnenie ju nemá)."""
     from stowmesh.domain import Ctx, _insert, run
@@ -1372,7 +1372,7 @@ class DomainRun:
         o._id, o._version, o._parcels, o._preshort = r["order_id"], 1, None, False
         if any(self.release.get(sku, date.min) >= o.created.date() for sku, _ in first.values()):
             # predobjednávka: ERP rezervuje hneď; bez tovaru ostane short a v deň vydania ju dorezervuje
-            # sklad sám, keď sa tovar zaskladní (P4 v design/09)
+            # sklad sám, keď sa tovar zaskladní (dorezervovanie)
             if self.erp("allocate", order_id=o._id)["status"] == "short":
                 o._preshort = True
                 self.calls["predobjednávka: short"] += 1
@@ -1524,7 +1524,7 @@ class DomainRun:
             return
         self.do(o.picker, "ship_order", device=False, order_id=o._id, tracking=tracking)
 
-    # ---------- ranná vlna: jazdy podľa pravidiel (design/08 kap. 4)
+    # ---------- ranná vlna: jazdy podľa pravidiel (docs/behaviour.md 3.5)
     def work_wave(self):
         """Ranná vlna: vedúci uvoľní všetky rezervované výdajky, skladníci berú „Ďalšiu prácu“ a robia jazdy podľa
         spôsobu zberu — po výdajke a cluster rovno do balíkov, batch zber na vozík a triedenie, súbežné časti zber do
@@ -1807,7 +1807,7 @@ def main():
                       ("bulk", "hromadné naplnenie (história ako pri prevode z iného systému)"),
                       ("domain", "naplnenie cez doménové príkazy")):
         p = sub.add_parser(name, help=hlp)
-        p.add_argument("--profile", choices=sorted(PROFILES), default="parts", help="druh skladu (design/09)")
+        p.add_argument("--profile", choices=sorted(PROFILES), default="parts", help="druh skladu (tools/synth_profiles.py)")
         p.add_argument("--size", choices=sorted(PRESETS), default="tiny")
         p.add_argument("--seed", type=int, default=1)
         p.add_argument("--set", action="append", default=[], metavar="PARAM=HODNOTA",

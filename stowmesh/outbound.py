@@ -8,7 +8,7 @@ from . import route, runs, shipments, waves
 from .db import Row
 from .core import (DBNOW, PICKABLE, S, D, DomainError, Retry, Replan, Signal, add_replan, add_stock, change_allocated,
                    effective, emit, expired_lot, find_stock, find_tag, fresh_from, in_list, insert, location, lock, lock_ids, lock_stock, move, new_status, one,
-                   parse_tag, quantity, repoint_allocation, set_status, setting, shrink_allocation, signal, take_stock,
+                   open_writeoff, parse_tag, quantity, repoint_allocation, set_status, setting, shrink_allocation, signal, take_stock,
                    update)
 from .counting import _new_count_location, ensure_recount
 from .signals import suspicion_at
@@ -74,7 +74,7 @@ def _free_after_writeoff(c, rows):
 
 
 def _near_first(c, wh, cand_free, item_need, order_id):
-    """design/08 kap. 6.4 (nastavenie pick_alloc = distance): z dávok, ktoré sú najviac pick_alloc_days novšie
+    """docs/behaviour.md 3.5 (nastavenie pick_alloc = distance): z dávok, ktoré sú najviac pick_alloc_days novšie
     ako najstaršia zostávajúca, sa berie tá najbližšie k zastávkam, ktoré výdajka už má (aj vybraným práve teraz).
     Zastávky bez výberu (artikel, ktorého prvé okno je na jednom mieste) platia od začiatku pre všetky artikle;
     artikle idú od najmenšieho výberu (počet miest v prvom okne), potom podľa id — výsledok nezávisí od toho,
@@ -144,7 +144,7 @@ def plan_ids(plan):
 def _allocate_lines(c, ctx, order, lines, plan=None):
     """Rezervuje zvyšok riadkov (zamknutých volajúcim). Vráti {line_id: (got, missing)}.
     Bez plan zamkne kandidátov sám (zámky podľa id, D3). Volajúci, ktorý drží aj vlastnú zásobu (preplánovanie),
-    si kandidátov naplánuje vopred (plan_candidates) a zamkne ich spolu so svojou zásobou jedným príkazom (v4f R5) —
+    si kandidátov naplánuje vopred (plan_candidates) a zamkne ich spolu so svojou zásobou jedným príkazom (R5) —
     druhá dávka zámkov by porušila poradie podľa id a viedla k deadlockom. Ak zamknutá zásoba už nepokryje potrebu
     a ďalšie kandidáty ostali nezamknuté, zopakuje sa transakcia."""
     need = {ln.id: ln.qty_ordered - ln.qty_allocated - ln.qty_picked - ln.qty_short for ln in lines}
@@ -269,13 +269,25 @@ def allocate(c, ctx, *, order_id):
 
 
 def refill_short(c, ctx, wh, item_ids):
-    """P4 (design/09): nová použiteľná zásoba artiklov (potvrdený príjem, tovar vrátený na lokáciu) sa ponúkne
+    """Dorezervovanie (docs/behaviour.md 3.3): nová použiteľná zásoba artiklov (potvrdený príjem, tovar vrátený na lokáciu) sa ponúkne
     výdajkám, ktorým chýbala — neuvoľneným výdajkám v stave short, v poradí priorita, termín, vznik. Každá prejde
     bežným allocate. Artikel, ktorému aj potom niečo chýba, je vyčerpaný a ďalšie výdajky ho už nehľadajú.
-    Nedodané po uvoľnení (Z36) je natrvalo, tie sa nedorezervujú."""
+    Nedodané po uvoľnení (Z36) je natrvalo, tie sa nedorezervujú.
+    M7: v príkaze sa iba zapamätá — run() dorezervuje po potvrdení hlavného kroku v samostatnej transakcii
+    (príkaz refill), takže súbežne zrušená výdajka hlavný krok nezhodí a výdajky sa zamykajú pred zásobou."""
+    pending = getattr(c, "refills", None)
+    if pending is not None:
+        pending.setdefault(wh, set()).update(item_ids)
+        return []
+    return refill(c, ctx, warehouse_id=wh, item_ids=item_ids)["refilled"]
+
+
+def refill(c, ctx, *, warehouse_id, item_ids):
+    """Dorezervovanie výdajok short pre artikle (samostatná transakcia po kroku, ktorý pridal použiteľnú zásobu)."""
+    wh = warehouse_id
     items = set(item_ids)
     if not items:
-        return []
+        return {"refilled": []}
     p = {"wh": wh}
     orders = c.all(f"SELECT o.id, o.priority, o.due_at FROM {S}.outbound_order o WHERE o.warehouse_id = %(wh)s "
                    f"AND o.status = 'short' AND EXISTS (SELECT 1 FROM {S}.outbound_line l WHERE l.order_id = o.id "
@@ -289,6 +301,8 @@ def refill_short(c, ctx, wh, item_ids):
                       {"o": o.id})
         if not items & {ln.item_id for ln in lines}:
             continue
+        if lock(c, "outbound_order", o.id, "Výdajka").status != "short":
+            continue                        # medzitým ju zrušili alebo rezervovali — nie je čo dorezervovať
         res = allocate(c, ctx, order_id=o.id)
         by_line = {r["line_id"]: r for r in res["lines"]}
         for ln in c.all(f"SELECT id, item_id FROM {S}.outbound_line WHERE order_id = %(o)s", {"o": o.id}):
@@ -296,11 +310,14 @@ def refill_short(c, ctx, wh, item_ids):
                 items.discard(ln.item_id)
         if any(r["allocated"] for r in res["lines"]):
             done.append({"order_id": o.id, "status": res["status"]})
-    return done
+    return {"refilled": done}
+
+
+INTERNAL = ("refill",)               # dorezervovanie po kroku (run), nie v API
 
 
 def release(c, ctx, *, order_id):
-    """Uvoľní jednu výdajku = vlna s touto výdajkou (design/08 kap. 3.1, ručné uvoľnenie): jazdy podľa pravidiel."""
+    """Uvoľní jednu výdajku = vlna s touto výdajkou (docs/behaviour.md 3.5, ručné uvoľnenie): jazdy podľa pravidiel."""
     from .waves import release_orders
     order = lock(c, "outbound_order", order_id, "Výdajka")
     if order.status != "allocated":
@@ -314,7 +331,7 @@ def release(c, ctx, *, order_id):
 def open_parcel(c, ctx, *, sscc, order_id=None, shipment_id=None, parcel_type_code=None):
     """Kód balíka sa overí vopred: súbežné založenie toho istého kódu skončí porušením unikátnosti, run() krok
     zopakuje a druhý pokus vráti zrozumiteľnú chybu (nie surovú chybu databázy po 6 pokusoch).
-    shipment_id namiesto order_id = spoločný balík zásielky so zlučovaním parcel (design/08 kap. 7)."""
+    shipment_id namiesto order_id = spoločný balík zásielky so zlučovaním parcel (docs/behaviour.md 3.5)."""
     sscc = str(sscc).strip()
     if len(sscc) != 18 or not sscc.isascii() or not sscc.isdigit():
         raise DomainError("bad_sscc", f"{sscc} nie je kód balíka (18 číslic)")
@@ -335,15 +352,16 @@ def open_parcel(c, ctx, *, sscc, order_id=None, shipment_id=None, parcel_type_co
 
 # ------------------------------------------------------------------ vychystanie
 
-def _usable_rows(c, location_id, item_id):
+def _usable_rows(c, wh, location_id, item_id):
     """Riadky zásoby na naskenovanom mieste, z ktorých sa smie vychystať — rovnaký filter ako _candidates
-    (K16: nie z karantény, vratiek ani neaktívnej lokácie)."""
+    (K16: nie z karantény, vratiek ani neaktívnej lokácie; M23: aj pick_min_life_days)."""
     return c.column(f"SELECT st.id FROM {S}.stock st JOIN {S}.lot lt ON lt.id = st.lot_id "
                     f"JOIN {S}.location_effective le ON le.id = st.location_id "
                     "WHERE st.location_id = %(l)s AND st.item_id = %(i)s AND st.hold_code IS NULL AND st.qty > 0 "
                     "AND le.effective_kind IN ('storage', 'pick') AND le.is_active = 1 "
                     "AND (lt.receipt_part_id IS NULL OR lt.erp_confirmed_at IS NOT NULL) "
-                    f"AND (lt.best_before IS NULL OR lt.best_before >= {fresh_from(c)}) ORDER BY st.id",
+                    f"AND (lt.best_before IS NULL OR lt.best_before >= "
+                    f"{fresh_from(c, setting(c, wh, 'pick_min_life_days'))}) ORDER BY st.id",
                     {"l": location_id, "i": item_id})
 
 
@@ -416,7 +434,7 @@ def pick(c, ctx, *, task_id, qty, parcel_id, location_id=None, tag_code=None, en
         if eff_scan.effective_kind not in PICKABLE or not eff_scan.is_active:          # K16
             raise DomainError("not_pickable", "Z tohto miesta sa nevychystáva (karanténa, vratky alebo neaktívne "
                               "miesto) — vezmi tovar z miesta v úlohe", data={"location_id": scan_loc})
-        swap_rows = _usable_rows(c, scan_loc, a0.item_id)
+        swap_rows = _usable_rows(c, a0.warehouse_id, scan_loc, a0.item_id)
         if not swap_rows:
             raise DomainError("insufficient_stock", "Na naskenovanom mieste systém tento artikel neeviduje",
                               signals=[Signal(a0.warehouse_id, eff_scan.effective_id, a0.item_id, "found_here")])
@@ -493,7 +511,7 @@ def pick(c, ctx, *, task_id, qty, parcel_id, location_id=None, tag_code=None, en
     _ask(c, src, out)
     # Z30: priebežná inventúra popri vychystávaní na lokácii, kde skladník stojí
     pct = D(setting(c, src.warehouse_id, "pick_count_pct"))
-    # v4f R11: náhoda z ID kroku — rovnaký krok (aj opakovaný) rozhodne rovnako a synth s rovnakým seedom
+    # R11: náhoda z ID kroku — rovnaký krok (aj opakovaný) rozhodne rovnako a synth s rovnakým seedom
     # dá rovnaký priebeh; krok bez ID (mimo čítačky) losuje
     roll = ctx.client_step_id.int % 100 if ctx.client_step_id is not None else random.random() * 100
     if pct > 0 and roll < pct:
@@ -504,7 +522,7 @@ def pick(c, ctx, *, task_id, qty, parcel_id, location_id=None, tag_code=None, en
 
 
 def move_allocated(c, ctx, *, task_id, qty, location_id=None, tag_code=None, entry_method="scan"):
-    """design/08 kap. 4.1: zber na vozík jazdy (batch, spojenie). Rezervovaný tovar ide z regálu na vozík aj
+    """docs/behaviour.md 3.5: zber na vozík jazdy (batch, spojenie). Rezervovaný tovar ide z regálu na vozík aj
     s rezerváciou — zásoba aj rezervácia sú na novom riadku zásoby na vozíku (vozík je lokácia), úloha je
     in_progress, riadok výdajky sa nemení: qty_picked sa zvýši až krokom pick z vozíka do balíka, takže ERP
     dostáva potvrdenie ako dnes. „Nenašiel som“ na regáli je pick_short ako pri bežnom zbere."""
@@ -591,7 +609,7 @@ def to_cart(c, ctx, task_id, a0, q, cart, entry_method):
 
 def _pick_count(c, ctx, wh, loc_id):
     """Podozrivý artikel na lokácii → jeho prepočet. Inak celá lokácia, ak ju nikto nepočítal
-    pick_count_cooldown_days: spätný test (design/06) ukázal, že 59 % rozdielov letnej inventúry 2026 bol tovar,
+    pick_count_cooldown_days: spätný test na histórii skutočného skladu ukázal, že 59 % rozdielov letnej inventúry 2026 bol tovar,
     ktorý tam systém nečakal — ten nájde iba počítanie celej lokácie, nie prepočet vychystávaného artikla."""
     best = suspicion_at(c, wh, loc_id)
     if best is not None:
@@ -631,9 +649,16 @@ def _swap_replans(c, a, others, q, location_id):
 def _relocate_for_pick(c, ctx, a, allocs, stocks, swap_rows, q, *, same_parent):
     """Presunie q z vlastnej rezervácie na naskenované miesto. Vráti id rezervácie, z ktorej sa vychystá,
     alebo None, ak treba preplánovať cudziu rezerváciu (iná lokácia regálu bez voľného tovaru)."""
+    usable = {}                                             # M2: čakajúci odpis manka nie je voľný tovar
+    for sid in swap_rows:
+        st = stocks[sid]
+        key = (st.location_id, st.item_id)
+        usable[key] = usable.get(key, Decimal(0)) + st.qty - st.allocated_qty
+    for key in usable:
+        usable[key] -= open_writeoff(c, *key)
     for sid in swap_rows:                                   # voľný tovar: iba vlastná rezervácia
         st = stocks[sid]
-        if st.qty - st.allocated_qty >= q:
+        if st.qty - st.allocated_qty >= q and usable[(st.location_id, st.item_id)] >= q:
             return repoint_allocation(c, ctx, a, sid, q)
     if not same_parent:
         return None
@@ -862,14 +887,21 @@ def _process_swap(c, ctx, r0):
     A dostane B-ho tovar inde, B tovar tu; riadky výdajok ani zásoba sa nemenia, nikto nie je nedodaný.
     Keď výmena už nie je možná (A alebo B medzitým vychystali alebo zrušili), požiadavka zanikne."""
     ids = [r0.allocation_id, r0.for_allocation_id]
-    rows = c.all(f"SELECT id, order_id, outbound_line_id FROM {S}.allocation WHERE id IN (%(a)s, %(b)s)",
+    rows = c.all(f"SELECT id, order_id, outbound_line_id, stock_id FROM {S}.allocation WHERE id IN (%(a)s, %(b)s)",
                  {"a": ids[0], "b": ids[1]})
+    # M19: rezervácia, ku ktorej sa vymenené množstvo pripočíta (druhá výmena toho istého žiadateľa na tom istom
+    # mieste) — inak by mal žiadateľ dve rezervácie po kuse a krok s celým množstvom by skončil over_pick
+    p = {}
+    merge = c.column(f"SELECT id FROM {S}.allocation WHERE status = 'open' "
+                     f"AND outbound_line_id IN ({in_list('l', [x.outbound_line_id for x in rows], p)}) "
+                     f"AND stock_id IN ({in_list('s', [x.stock_id for x in rows], p)}) "
+                     f"AND id NOT IN ({in_list('x', ids, p)})", p) if len(rows) == 2 else []
     req = lock(c, "replan_request", r0.id, "Požiadavka")
     if req.status != "open":
         return {"request_id": req.id, "status": req.status}
     orders = lock_ids(c, "outbound_order", [x.order_id for x in rows])
     lock_ids(c, "outbound_line", [x.outbound_line_id for x in rows])
-    allocs = lock_ids(c, "allocation", ids)
+    allocs = lock_ids(c, "allocation", ids + merge)
     a, b = allocs.get(ids[0]), allocs.get(ids[1])
     swapped = Decimal(0)
     if a is not None and b is not None and a.status == b.status == "open" and a.stock_id != b.stock_id \
@@ -880,6 +912,13 @@ def _process_swap(c, ctx, r0):
             for old in (a, b):                      # súčty rezervovaného na riadkoch zásoby sa nemenia
                 shrink_allocation(c, ctx, old, x, "swapped")
             for old, new_stock in ((a, b.stock_id), (b, a.stock_id)):
+                same = [m for m in allocs.values() if m.id not in ids and m.status == "open"
+                        and m.outbound_line_id == old.outbound_line_id and m.stock_id == new_stock
+                        and m.task_id == old.task_id]
+                if same:
+                    c.execute(f"UPDATE {S}.allocation SET qty = qty + %(q)s WHERE id = %(id)s",
+                              {"q": x, "id": same[0].id})
+                    continue
                 nid = insert(c, "allocation", dict(outbound_line_id=old.outbound_line_id, order_id=old.order_id,
                                                    stock_id=new_stock, item_id=old.item_id,
                                                    warehouse_id=old.warehouse_id, task_id=old.task_id, qty=x,

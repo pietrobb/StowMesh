@@ -1,4 +1,4 @@
-"""P4 (design/09): výdajka, ktorej chýbal tovar (short), sa pri novej použiteľnej zásobe sama dorezervuje —
+"""Dorezervovanie (docs/behaviour.md 3.3): výdajka, ktorej chýbal tovar (short), sa pri novej použiteľnej zásobe sama dorezervuje —
 po potvrdení príjmu z ERP, po zaskladnení z príjmovej zóny a po vrátení tovaru na lokáciu. Poradie priorita, termín."""
 from datetime import datetime, timedelta, timezone
 

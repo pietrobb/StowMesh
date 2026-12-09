@@ -113,8 +113,9 @@ queue with a new send number and key) or `ack_receipt_part` by the office (booke
 3. The ERP confirms the part (`receipt_part/ack`, version = send number) → the part is `confirmed`, its lots get
    `erp_confirmed_at` and become allocatable wherever their pieces lie. A repeated ack changes nothing; an answer
    to an older send number is `superseded`.
-4. The ERP refuses it (`receipt_part/nack` or outbox nack without retry) → `rejected`; the receipt cannot be closed
-   until the office sends it again or confirms it was booked by hand.
+4. The ERP refuses it (`receipt_part/nack` or outbox nack without retry) → `rejected`. The warehouse can still
+   close the receipt, but the rejected message holds back the following messages of the receipt — later parts and
+   `receipt.closed` — until the office sends the part again or confirms it was booked by hand (section 3).
 
 ## 5. New versions and cancellation of outbound orders
 

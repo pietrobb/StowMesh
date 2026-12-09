@@ -8,7 +8,10 @@ proxy, and the scanner app on the devices. Linux is the main platform; nothing i
 - Python 3.12 and `pip install -r requirements.txt` (psycopg2, pymssql, FastAPI, uvicorn).
 - **PostgreSQL 15+** (tested on 17), or **SQL Server 2017+** (tested on 2017 and 2022). The schema uses nothing newer
   than SQL Server 2017.
-- A reverse proxy with TLS (nginx, Caddy …) in front of the API. The API itself speaks plain HTTP.
+- **A reverse proxy with TLS (nginx, Caddy …) in front of the API — required.** The API itself speaks plain HTTP and
+  must listen only on localhost or a closed network behind the proxy. Device tokens, session tokens and PINs travel
+  with every request; over plain HTTP anyone on the Wi-Fi can read them. The released app refuses `http://` unless
+  the host was allowed when the APK was built (`app/README.md`).
 
 ## 2. Database
 
@@ -97,16 +100,27 @@ Environment:
 | `STOWMESH_POOL_SIZE` | connections in the pool (20) |
 | `STOWMESH_SESSION_HOURS` | lifetime of a login session (24) |
 | `STOWMESH_SQL_LOG` | `1` logs every SQL statement |
+| `STOWMESH_TICK_SECONDS` | interval of the built-in scheduler (60); `0` turns it off |
 
 ```
 python -m stowmesh.api pin jane                               # set a PIN (asked twice)
 python -m stowmesh.api device RF-07 --server https://wms.example.com   # register a scanner, print token + QR code
 python -m stowmesh.api service ERP-1 erp-adapter --erp ERP1   # service token for the adapter
-python -m stowmesh.api serve --host 127.0.0.1 --port 8080 --no-docs
+python -m stowmesh.api serve --host 127.0.0.1 --port 8080
 ```
 
-Run `serve` as a service (systemd or similar) under its own user, behind the reverse proxy. Use `--no-docs` on a
-server reachable from the internet. A full connection pool answers 503 with `Retry-After` instead of piling up.
+Run `serve` as a service (systemd or similar) under its own user, behind the reverse proxy. The API description
+(`/docs`, `/openapi.json`) is off unless `--docs` is given — keep it off on a server reachable from the internet.
+A full connection pool answers 503 with `Retry-After` instead of piling up. A session token expires after
+`STOWMESH_IDLE_MINUTES` (30) without a request and after `STOWMESH_SESSION_HOURS` (24) at the latest — a shared
+scanner left alone does not keep working under the previous worker's name.
+
+`serve` also runs the scheduler: every minute, for each warehouse, it calls `wave_tick` — abandoned runs go back to
+the queue, scheduled/count/carrier wave templates fire, and reallocation requests that were not processed right
+after the step (a crash, a deadlock) are processed. It writes under the user `scheduler` (created on first start,
+no PIN, no roles — it cannot log in). Several API processes may run it at the same time. Turn it off with
+`--tick-seconds 0` only if something else calls `wave_tick` for every warehouse every minute (`POST /v1/commands/wave_tick`, role `integration` or `office`); otherwise orders
+waiting for a reallocation hang and the invariant checker reports `12_replan_stale`.
 
 Example systemd unit:
 
@@ -119,7 +133,7 @@ After=network-online.target
 User=stowmesh
 WorkingDirectory=/opt/stowmesh
 EnvironmentFile=/etc/stowmesh/api.env
-ExecStart=/opt/stowmesh/.venv/bin/python -m stowmesh.api serve --host 127.0.0.1 --port 8080 --no-docs
+ExecStart=/opt/stowmesh/.venv/bin/python -m stowmesh.api serve --host 127.0.0.1 --port 8080
 Restart=on-failure
 
 [Install]
@@ -136,7 +150,9 @@ through device management; no app store is needed.
 
 `tools/demo.py setup` creates a small demo warehouse in a local database (12 locations, 12 items, orders, receipts,
 a count and tags, user `demo` / PIN `123456`) and printable labels; `tools/demo.py serve` runs the API and a page
-with the labels and the APK for trying the app on a phone.
+with the labels and the APK for trying the app on a phone. Run it on an isolated network only: it listens on all
+interfaces over plain http (`--host 127.0.0.1` limits it to this PC), and the `/demo` page needs no login and shows a
+device connection code together with the known PIN.
 
 ## 7. Checking a running system
 

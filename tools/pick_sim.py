@@ -1,4 +1,4 @@
-"""Simulácia vychystávania nad históriou skladu a kalibrácia modelu priestoru (design/08 kap. 6.5, 6.6, E5).
+"""Simulácia vychystávania nad históriou skladu a kalibrácia modelu priestoru (docs/behaviour.md 3.5).
 
 V databáze nič nemení. Deň histórie = výdajky, ktorých tovar sa v ten deň vychystal, s miestami, odkiaľ sa naozaj bral; plánovač
 jaziel je ten istý ako pri uvoľnení vlny. Pravidlá, nastavenia skladu a zmena modelu priestoru sú vstup (bez

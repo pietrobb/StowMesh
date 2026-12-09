@@ -1,4 +1,4 @@
-"""Výdaj bez dokladu z ERP (Z63, design/11 kap. 4): tovar zo skladu naozaj odíde — poškodený, vzorka, vlastná
+"""Výdaj bez dokladu z ERP (Z63, docs/behaviour.md 3.9): tovar zo skladu naozaj odíde — poškodený, vzorka, vlastná
 spotreba, strata — a ERP sa o tom dozvie správou stock.issued.
 
 Výdaj je jeden príkaz so všetkými riadkami (lokácia, artikel, počet, voliteľne blokovanie): vydá sa všetko, alebo nič.

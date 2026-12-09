@@ -59,8 +59,12 @@ Updates: install the new APK over the old one; it must be signed with the same k
 On the server, register the device and print its connection code:
 
 ```
-python -m stowmesh.api device RF-07 --server http://10.0.0.5:8080
+python -m stowmesh.api device RF-07 --server https://wms.example.com
 ```
+
+Use HTTPS: the device token and the PINs travel with every request. An address typed without a scheme means
+`https://`. The released app refuses plain `http://` unless the host was allowed when the APK was built (see Build);
+when an `http://` address is typed, the connect screen warns about it.
 
 The second line (`stowmesh://connect?server=…&token=…`) is the connection code. Show it as a QR code and scan it
 on the first start of the app — or type the server address and the device token by hand. Workers then log in with
@@ -73,6 +77,10 @@ flutter pub get
 flutter test
 flutter build apk --release
 ```
+
+Plain HTTP is allowed only for hosts named at build time, e.g. a test server without TLS in a closed network:
+`STOWMESH_HTTP_HOSTS=10.0.0.5,wms.local flutter build apk --release` (or `-PstowmeshHttpHosts=…`). `*` allows any
+host — only for demo and test builds.
 
 The APK can be installed directly (no app store needed), e.g. through the device management of the scanners.
 

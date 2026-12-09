@@ -1,10 +1,10 @@
-"""Kontrolór invariantov (design/05_viac_databaz.md, časť 5; v4 Z13, Z15, Z31, Z35): prenosné SELECTy,
+"""Kontrolór invariantov (docs/data-model.md; Z13, Z15, Z31, Z35): prenosné SELECTy,
 každý musí vrátiť 0 riadkov. Spúšťa sa po každom testovacom module a v prevádzke každú noc; nález = alarm."""
 S = "stowmesh"
 
 _STATUS_ENTITIES = ("inbound_order", "inbound_line", "receipt_part", "outbound_order", "outbound_line", "allocation",
                     "parcel", "count_doc", "count_location", "task", "wave", "pick_run", "replan_request",
-                    "shipment")
+                    "shipment", "loan")
 
 CHECKS = {
     "1_stock_allocated": f"""
@@ -94,7 +94,7 @@ SELECT l.id FROM {S}.outbound_line l
  WHERE (l.status = 'picked' AND (l.qty_picked + l.qty_short <> l.qty_ordered OR l.qty_allocated <> 0 OR l.qty_short <> 0))
     OR (l.status = 'allocated' AND l.qty_allocated + l.qty_picked + l.qty_short <> l.qty_ordered)
     OR (l.status = 'open' AND (l.qty_allocated <> 0 OR l.qty_picked <> 0))""",
-    # K9 (v5): výdajka vo vychystávaní má ešte niečo otvorené (inak mala prejsť do picked)
+    # K9: výdajka vo vychystávaní má ešte niečo otvorené (inak mala prejsť do picked)
     "12_order_stuck_picking": f"""
 SELECT o.id FROM {S}.outbound_order o
  WHERE o.status IN ('released', 'picking')
@@ -102,11 +102,50 @@ SELECT o.id FROM {S}.outbound_order o
                      AND (l.status IN ('open', 'allocated') OR l.qty_allocated > 0))
    AND NOT EXISTS (SELECT 1 FROM {S}.replan_request r JOIN {S}.allocation a ON a.id = r.allocation_id
                     WHERE a.order_id = o.id AND r.status = 'open' AND a.status = 'open')""",
-    # K26 (v5): otvorená požiadavka na preplánovanie rezervácie, ktorá už nie je otvorená (nikto ju nespracuje)
+    # K26: otvorená požiadavka na preplánovanie rezervácie, ktorá už nie je otvorená (nikto ju nespracuje)
     "12_replan_closed_allocation": f"""
 SELECT r.id FROM {S}.replan_request r JOIN {S}.allocation a ON a.id = r.allocation_id
  WHERE r.status = 'open' AND a.status <> 'open'""",
-    # v4f 4.1: otvorená rezervácia patrí živej úlohe svojho riadka; živá úloha má otvorenú rezerváciu
+    # M5: riadok otvoreného dokladu s neznámym kódom (error), ktorý už má jednoznačnú väzbu — nik ho nepremapoval
+    **{f"12_error_line_mapped_{t}": f"""
+SELECT l.id FROM {S}.{t}_line l JOIN {S}.{t}_order o ON o.id = l.order_id
+ WHERE l.status = 'error' AND o.status IN ({states})
+   AND (SELECT COUNT(*) FROM {S}.erp_item_ref r
+         WHERE r.erp_system_id = o.erp_system_id AND r.erp_code = l.erp_item_code) = 1"""
+       for t, states in (("inbound", "'expected', 'receiving', 'received'"), ("outbound", "'new', 'allocated', 'short'"))},
+    # M24: nerezervovaný tovar na vozíku bez živej jazdy (na vozík ide tovar iba zberom jazdy s rezerváciou).
+    # Povolené sú dva stavy toku: storno počas zberu (posledná jazda vozíka zrušená, tovar čaká na vrátenie na
+    # regál) a manko na vozíku (prepočet vozíka ešte nie je hotový).
+    "15_cart_free_goods": f"""
+SELECT s.id FROM {S}.stock s JOIN {S}.location l ON l.id = s.location_id
+ WHERE l.kind = 'cart' AND s.qty > s.allocated_qty
+   AND NOT EXISTS (SELECT 1 FROM {S}.pick_run r WHERE r.cart_location_id = l.id
+                    AND r.status IN ('open', 'assigned', 'in_progress'))
+   AND NOT EXISTS (SELECT 1 FROM {S}.pick_run r WHERE r.cart_location_id = l.id AND r.status = 'cancelled'
+                    AND r.id = (SELECT MAX(r2.id) FROM {S}.pick_run r2 WHERE r2.cart_location_id = l.id))
+   AND NOT EXISTS (SELECT 1 FROM {S}.count_location cl WHERE cl.location_id = l.id
+                    AND cl.status IN ('pending', 'counting'))""",
+    # M24: zásielka patrí iba uvoľnenej výdajke (vrátená vlna ju uvoľní)
+    "16_shipment_unreleased_order": f"""
+SELECT o.id FROM {S}.outbound_order o
+ WHERE o.shipment_id IS NOT NULL AND o.status IN ('new', 'allocated', 'short')""",
+    # M24: výdaj = pohyby výdaja; do ERP správa stock.issued práve vtedy, keď má výdaj systém ERP
+    "18_issue_moves": f"""
+SELECT i.id FROM {S}.stock_issue i
+ WHERE NOT EXISTS (SELECT 1 FROM {S}.stock_movement m WHERE m.issue_id = i.id AND m.kind = 'issue')""",
+    "18_issue_message": f"""
+SELECT i.id FROM {S}.stock_issue i
+ WHERE CASE WHEN i.erp_system_id IS NULL THEN 0 ELSE 1 END
+    <> (SELECT COUNT(*) FROM {S}.outbox_message m
+         WHERE m.aggregate_kind = 'stock_issue' AND m.aggregate_id = i.id AND m.message_type = 'stock.issued')""",
+    # M1: každá požiadavka na preplánovanie má spracovateľa (hneď po kroku, inak plánovač do 2 min) — otvorená
+    # dlhšie ako 30 min znamená, že ju nikto nespracúva (výdajka by potichu visela)
+    "12_replan_stale": {
+        "postgresql": f"SELECT r.id FROM {S}.replan_request r WHERE r.status = 'open' "
+                      "AND r.created_at < now() - interval '30 minutes'",
+        "mssql": f"SELECT r.id FROM {S}.replan_request r WHERE r.status = 'open' "
+                 "AND r.created_at < DATEADD(minute, -30, SYSDATETIMEOFFSET())"},
+    # Z39: otvorená rezervácia patrí živej úlohe svojho riadka; živá úloha má otvorenú rezerváciu
     "13_open_allocation_task": f"""
 SELECT a.id FROM {S}.allocation a LEFT JOIN {S}.task t ON t.id = a.task_id
  WHERE a.status = 'open'
@@ -116,7 +155,7 @@ SELECT a.id FROM {S}.allocation a LEFT JOIN {S}.task t ON t.id = a.task_id
 SELECT t.id FROM {S}.task t
  WHERE t.kind = 'pick' AND t.status IN ('open', 'assigned', 'in_progress')
    AND NOT EXISTS (SELECT 1 FROM {S}.allocation a WHERE a.task_id = t.id AND a.status = 'open')""",
-    # K26 (v5): úloha vychystania nesie artikel a výdajku svojho riadka
+    # K26: úloha vychystania nesie artikel a výdajku svojho riadka
     "13_task_line_item": f"""
 SELECT t.id FROM {S}.task t JOIN {S}.outbound_line l ON l.id = t.outbound_line_id
  WHERE t.kind = 'pick' AND (t.item_id IS NULL OR t.item_id <> l.item_id OR t.outbound_order_id <> l.order_id)""",
@@ -125,7 +164,7 @@ SELECT t.id FROM {S}.task t
   LEFT JOIN (SELECT task_id, SUM(picked_qty) AS q FROM {S}.allocation
               WHERE task_id IS NOT NULL GROUP BY task_id) a ON a.task_id = t.id
  WHERE t.kind = 'pick' AND t.qty_done <> COALESCE(a.q, 0)""",
-    # design/08: živá úloha uvoľnenej výdajky je v živej jazde jej vlny; jazda je živá, kým má živú úlohu;
+    # docs/behaviour.md 3.5: živá úloha uvoľnenej výdajky je v živej jazde jej vlny; jazda je živá, kým má živú úlohu;
     # skončená vlna nemá živú jazdu ani výdajku vo vychystávaní
     "14_released_task_run": f"""
 SELECT t.id FROM {S}.task t JOIN {S}.outbound_order o ON o.id = t.outbound_order_id
@@ -144,7 +183,7 @@ SELECT w.id FROM {S}.wave w
  WHERE w.status IN ('done', 'cancelled')
    AND (EXISTS (SELECT 1 FROM {S}.pick_run r WHERE r.wave_id = w.id AND r.status IN ('open', 'assigned', 'in_progress'))
      OR EXISTS (SELECT 1 FROM {S}.outbound_order o WHERE o.wave_id = w.id AND o.status IN ('released', 'picking')))""",
-    # design/08 W6: kus v spoločnom balíku zásielky nesie výdajku tej zásielky; vo vlastnom balíku výdajku nenesie
+    # docs/behaviour.md 3.5: kus v spoločnom balíku zásielky nesie výdajku tej zásielky; vo vlastnom balíku výdajku nenesie
     "15_shared_parcel_stock": f"""
 SELECT s.id FROM {S}.stock s JOIN {S}.parcel p ON p.id = s.parcel_id
   LEFT JOIN {S}.outbound_order o ON o.id = s.outbound_order_id
@@ -166,7 +205,7 @@ SELECT sh.id FROM {S}.shipment sh
                                           AND p.status IN ('open', 'closed')))
     OR (sh.status <> 'shipped' AND sh.merge_level IN ('handling_unit', 'parcel')
         AND EXISTS (SELECT 1 FROM {S}.outbound_order o WHERE o.shipment_id = sh.id AND o.status = 'shipped'))""",
-    # design/08 4.1, G8: rezervovaný tovar na vozíku patrí živej jazde s týmto vozíkom (po jej skončení na vozíku
+    # docs/behaviour.md 3.5: rezervovaný tovar na vozíku patrí živej jazde s týmto vozíkom (po jej skončení na vozíku
     # rezervovaný tovar neostane); vozík má najviac jednu živú jazdu
     "16_cart_allocated_run": f"""
 SELECT a.id FROM {S}.allocation a
@@ -228,7 +267,7 @@ def check(conn):
     """Vráti {názov kontroly: [id, …]} iba pre porušené invarianty."""
     out = {}
     for name, sql in CHECKS.items():
-        ids = conn.column(sql)
+        ids = conn.column(sql[conn.dialect] if isinstance(sql, dict) else sql)
         if ids:
             out[name] = ids
     return out

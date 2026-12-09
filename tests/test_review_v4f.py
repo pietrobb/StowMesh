@@ -1,6 +1,6 @@
-"""Nálezy recenzie v4f (3. 12. 2026) — test PRECHÁDZA, KÝM CHYBA EXISTUJE; po oprave je otočený na regresný.
+"""Nálezy R (docs/decisions.md) — test PRECHÁDZA, KÝM CHYBA EXISTUJE; po oprave je otočený na regresný.
 
-R1–R3 (dorovnanie stavov s ERP, Z34): testy zrušené spolu s dorovnaním (Peter 6. 12. 2026, 02 Z61 — zásobu s ERP
+R1–R3 (dorovnanie stavov s ERP, Z34): testy zrušené spolu s dorovnaním (zásobu s ERP
     porovnáva nástroj mimo WMS).
 R4 (stredné, opravené): prebytok z inventúry dostal najnovšiu dávku artikla, aj nepotvrdenú časť príjmu — nájdený
     tovar sa nedal rezervovať, kým ERP nepotvrdí cudzí príjem, a dávka príjmu tvrdila, že prišlo viac, než prišlo.
@@ -68,7 +68,8 @@ def test_R5_replan_locks_stock_once(world, stock_locks):
     ob, _, _ = _r5_order(w, "R5A", 1)                       # obe rezervované na bližšom mieste
 
     stock_locks.clear()
-    r = w.do("pick_short", task_id=ta, reason="not_found")
+    with w.deferred_replans():                              # preplánovanie zvlášť, nech sa zámky dajú zmerať
+        r = w.do("pick_short", task_id=ta, reason="not_found")
     assert r["reallocated"] == "1" and len(r["replans"]) == 1
     assert stock_locks == [[sids[near], sids[far]]]
 

@@ -34,6 +34,7 @@ STEP_NS = uuid.UUID("7d0c3e52-6f53-4a8e-9a43-3f5b8e1c2a10")
 MAX_ATTEMPTS = 5                      # failed: koľkokrát process_pending správu skúsi; potom ju rieši kancelária
 TRANSIENT = {"concurrent_change"}     # súbeh, nie chyba údajov — správa sa zopakuje (K2)
 DOC_ID_MAX, VERSION_MAX = 64, 2147483647   # inbox_message.erp_doc_id VARCHAR(64), erp_version INTEGER
+MAX_LINES = 1000
 
 
 def _canon(payload):
@@ -64,6 +65,8 @@ def accept(db, ctx, *, erp_system_id, doc_kind, action, erp_doc_id, erp_version,
     if len(erp_doc_id) > DOC_ID_MAX or v > VERSION_MAX:     # obálka mimo stĺpca = trvalá chyba údajov, nie 500 (K2)
         raise DomainError("bad_payload", f"erp_doc_id najviac {DOC_ID_MAX} znakov, verzia najviac {VERSION_MAX}")
     body = _canon(payload or {})
+    if "\x00" in erp_doc_id or "\\u0000" in body:          # M12: PostgreSQL znak NUL v texte neprijme
+        raise DomainError("bad_payload", "Správa obsahuje znak NUL")
     key = {"e": erp_system_id, "k": doc_kind, "d": erp_doc_id, "v": v}
     try:
         with db.begin() as c:
@@ -128,13 +131,14 @@ def _process(db, ctx, m):
         return _finish(db, m, "rejected", {"error": e.code, "message": str(e), **({"data": e.data} if e.data else {})})
     except DatabaseError as e:
         if not is_data_error(e):
-            return _fail(db, m, "database", str(e))
+            log.warning("inbox: správa %s — chyba databázy: %s", m.id, e)    # M22: text DB iba do logu servera
+            return _fail(db, m, "database", "chyba databázy (podrobnosti v logu servera)")
         log.warning("inbox: správa %s porušuje obmedzenie databázy: %s", m.id, e)
         return _finish(db, m, "rejected", {"error": "bad_payload",
                                            "message": "Údaje správy porušujú pravidlá skladu (rozsah, dĺžka, odkaz)"})
     except Exception as e:  # noqa: BLE001 — neznáma chyba: správa sa skúsi znova, ďalšie správy idú ďalej (K2)
         log.exception("inbox: správa %s zlyhala", m.id)
-        return _fail(db, m, "internal", f"{type(e).__name__}: {e}")
+        return _fail(db, m, "internal", "interná chyba (podrobnosti v logu servera)")
     return _finish(db, m, status, result, ack)
 
 
@@ -160,6 +164,27 @@ def _int(v, what):
         return int(v)
     except (TypeError, ValueError):
         raise DomainError("bad_payload", f"{what} musí byť celé číslo ({v!r})") from None
+
+
+def _bool(p, key, default):
+    """M18: prísne áno/nie — bool("false") by bolo True."""
+    v = p.get(key, default)
+    if v is None or isinstance(v, bool):
+        return v
+    if isinstance(v, int) and v in (0, 1):
+        return bool(v)
+    if isinstance(v, str) and v.strip().lower() in ("true", "false", "1", "0"):
+        return v.strip().lower() in ("true", "1")
+    raise DomainError("bad_payload", f"{key} musí byť true alebo false ({v!r})")
+
+
+def _barcodes(v):
+    """M18: zoznam textov alebo nič — iný tvar je chyba správy (rejected), nie pokus na opakovanie."""
+    if v is None:
+        return None
+    if not isinstance(v, list) or not all(isinstance(b, (str, int)) and not isinstance(b, bool) for b in v):
+        raise DomainError("bad_payload", f"barcodes musí byť zoznam kódov ({v!r})")
+    return [str(b) for b in v]
 
 
 def _finish(db, m, status, result, ack=None):
@@ -198,6 +223,8 @@ def _lines(payload):
     lines = _need(payload, "lines")
     if not isinstance(lines, list):
         raise DomainError("bad_payload", "lines musí byť zoznam riadkov")
+    if len(lines) > MAX_LINES:              # M22: ako príkazy cez API; SQL Server berie najviac 2 100 parametrov dotazu
+        raise DomainError("bad_payload", f"Doklad má {len(lines)} riadkov, najviac {MAX_LINES}")
     out = []
     for ln in lines:
         if isinstance(ln, dict):
@@ -209,7 +236,7 @@ def _lines(payload):
 
 
 def _head(p):
-    """Polia hlavičky výdajky pre pravidlá vychystávania (design/08 W7): odberateľ, adresa, prepravca, kanál,
+    """Polia hlavičky výdajky pre pravidlá vychystávania (docs/behaviour.md 3.5): odberateľ, adresa, prepravca, kanál,
     čas odoslania (ISO 8601 s časovou zónou) a attrs — čokoľvek ďalšie, čo sklad v pravidlách potrebuje."""
     out = {k: p[k] for k in ("customer_ref", "ship_to", "carrier_code", "channel", "attrs") if p.get(k) is not None}
     if p.get("due_at") is not None:
@@ -237,8 +264,8 @@ def _existing(db, table, m, ctx):
 def _item(db, ctx, m, p):
     r = run(db, ctx, "upsert_item", erp_system_id=m.erp_system_id, erp_code=m.erp_doc_id, sku=_need(p, "sku"),
             name=_need(p, "name"), uom=p.get("uom", "ks"), weight_kg=p.get("weight_kg"), volume_l=p.get("volume_l"),
-            tag_tracked=bool(p.get("tag_tracked", False)), is_active=bool(p.get("is_active", True)),
-            barcodes=p.get("barcodes"), fragile=None if p.get("fragile") is None else bool(p["fragile"]))
+            tag_tracked=_bool(p, "tag_tracked", False), is_active=_bool(p, "is_active", True),
+            barcodes=_barcodes(p.get("barcodes")), fragile=_bool(p, "fragile", None))
     return "applied", r, None
 
 
@@ -259,11 +286,10 @@ def _inbound(db, ctx, m, p):
 def _outbound(db, ctx, m, p):
     old = _existing(db, "outbound_order", m, ctx)
     if m.action == "cancel":
-        if old is None:        # storno predbehlo doklad: náhrobok — staršia verzia potom príde ako superseded (K19)
-            return "applied", {"tombstone": True, "message": f"Výdajka {m.erp_doc_id} v sklade nie je; "
-                                                              "jej staršie verzie sa nespracujú"}, None
-        r = run(db, ctx, "cancel_order", order_id=old.id, reason=p.get("reason") or "storno z ERP",
-                erp_version=m.erp_version)
+        # storno predbehlo doklad: náhrobok je riadok výdajky (M6) — staršia verzia potom skončí ako superseded
+        wh = _warehouse(db, p) if p.get("warehouse_id") is not None or p.get("warehouse_code") else None
+        r = run(db, ctx, "cancel_erp_order", erp_system_id=m.erp_system_id, erp_doc_id=m.erp_doc_id,
+                erp_version=m.erp_version, reason=p.get("reason") or "storno z ERP", warehouse_id=wh)
         return ("superseded" if r.get("stale") else "applied"), r, None
     if old is None:
         try:

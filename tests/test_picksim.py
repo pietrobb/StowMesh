@@ -1,4 +1,4 @@
-"""Simulácia vychystávania nad históriou (stowmesh/picksim.py, design/08 E5): deň umelého skladu sa prehrá
+"""Simulácia vychystávania nad históriou (stowmesh/picksim.py, docs/behaviour.md 3.5): deň umelého skladu sa prehrá
 plánovačom vĺn s platnými alebo zadanými pravidlami a nastaveniami, deterministicky a rovnako na PG aj MSSQL."""
 import io
 import json

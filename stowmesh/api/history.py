@@ -54,7 +54,8 @@ def signals(request: Request, warehouse_id: int, who: Principal = Depends(signal
 @router.get("/signals/scores", summary="Skóre podozrenia (lokácia, artikel) — podklad zoznamu na prepočet")
 def signal_scores(request: Request, warehouse_id: int, who: Principal = Depends(signal_reader),
                   location_id: int | None = None,
-                  min_score: float | None = Query(None, description="Predvolene nastavenie recount_min_score"),
+                  min_score: float | None = Query(None, allow_inf_nan=False,      # M12: nan/inf → 422
+                                                  description="Predvolene nastavenie recount_min_score"),
                   limit: int = Query(100, ge=1, le=MAX_LIMIT)):
     with request.app.state.db.connect() as c:
         floor = float(setting(c, warehouse_id, "recount_min_score")) if min_score is None else min_score

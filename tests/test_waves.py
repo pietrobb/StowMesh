@@ -1,4 +1,4 @@
-"""Vlny, jazdy a pravidlá vychystávania (design/08, etapa E1): uvoľnenie, stavba jaziel podľa pravidiel, delenie
+"""Vlny, jazdy a pravidlá vychystávania (docs/behaviour.md 3.5, etapa 1): uvoľnenie, stavba jaziel podľa pravidiel, delenie
 po zónach, zlučovanie zásielok, pridelenie skladníkom, plánovač. Oba dialekty, kontrolór po module."""
 import uuid
 from datetime import datetime, timedelta

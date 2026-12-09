@@ -73,7 +73,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
       error = null; // e.g. the network error before "Retry"
       return r;
     } on ApiException catch (e) {
-      if (!e.isNetwork) pending = null;
+      if (!e.isUnanswered) pending = null;
       fail(e);
       if (mounted) await onRejected(e);
       return null;

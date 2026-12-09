@@ -17,17 +17,25 @@ SIDE_WINDOW = timedelta(minutes=30)
 SIDE_NEIGHBORS = 2
 
 
+def _counted_place(c, location_id):
+    """M4: signál patrí miestu, ktoré sa dá prepočítať — lokácia výpožičiek nie (kontrolou je prehľad výpožičiek)."""
+    loc = effective(c, location_id)
+    if loc.effective_kind == "loan":
+        raise DomainError("bad_location", "Na lokácii výpožičiek sa signály nehlásia — skontroluj výpožičky")
+    return loc
+
+
 def report_signal(c, ctx, *, location_id, kind, item_id=None, note=None):
     if kind not in SIGNAL_WEIGHT:
         raise DomainError("bad_kind", f"Neznámy druh signálu {kind}")
-    loc = effective(c, location_id)
+    loc = _counted_place(c, location_id)
     signal(c, ctx, loc.warehouse_id, loc.effective_id, item_id, kind, note=note)
     return {"location_id": loc.effective_id, "kind": kind}
 
 
 def found_here(c, ctx, *, location_id, item_id, qty=None):
     """„Našiel som tu“ — tovar na lokácii, kde ho systém neeviduje: signál a prepočet jedného artikla."""
-    loc = effective(c, location_id)
+    loc = _counted_place(c, location_id)
     signal(c, ctx, loc.warehouse_id, loc.effective_id, item_id, "found_here",
            note=None if qty is None else f"videl {format(quantity(qty, zero=True).normalize(), 'f')}")
     return {"count_location_id": ensure_recount(c, ctx, loc.warehouse_id, loc.effective_id, item_id)}
@@ -172,6 +180,8 @@ def recount_list(c, ctx, *, warehouse_id, limit=None):
         if loc_id in busy:
             continue
         loc = c.one(f"SELECT * FROM {S}.location WHERE id = %(id)s", {"id": loc_id})
+        if effective(c, loc_id).effective_kind == "loan":     # M4: neinventarizuje sa
+            continue
         _new_count_location(c, ctx, doc, warehouse_id, loc, scope="item", item_id=item_id)
         busy.add(loc_id)
         picked.append({"location_id": loc_id, "item_id": item_id, "score": round(v, 3), "scope": "item"})

@@ -65,9 +65,9 @@ def test_connect_link():
 
 def test_health_and_openapi(api):
     assert api.client.get("/v1/health").json() == {"status": "ok"}
-    paths = api.client.get("/openapi.json").json()["paths"]
+    paths = TestClient(create_app(api.w.db, docs=True)).get("/openapi.json").json()["paths"]   # serve --docs
     assert "/v1/commands/pick" in paths and "/v1/auth/login" in paths
-    quiet = TestClient(create_app(api.w.db, docs=False))                  # serve --no-docs (server na internete)
+    quiet = api.client                                                    # M22: predvolene bez popisu API
     assert [quiet.get(p).status_code for p in ("/docs", "/redoc", "/openapi.json")] == [404, 404, 404]
     assert quiet.get("/v1/health").json() == {"status": "ok"}
 

@@ -20,6 +20,7 @@ class FakeServer {
   bool replanFirstPick = false; // first pick waits for a replan (202)
   bool expireFirstPick = false; // the goods at the place of the first pick are expired: replanned to B-05-01
   bool loseNextAnswer = false; // the next command is done, but its answer is lost (Wi-Fi)
+  int? proxyNextAnswer; // the next command is done, but the proxy answers with this status (502/504)
   Map<String, Object?>? askAfterPick = {'question': 'empty', 'location_id': 101, 'item_id': 40};
   int picks = 0;
   List<String> userCommands = ['pick', 'pick_later', 'pick_short', 'putaway', 'tag_move', 'open_parcel', 'close_parcel'];
@@ -542,6 +543,11 @@ class FakeServer {
     if (loseNextAnswer) {
       loseNextAnswer = false;
       throw http.ClientException('connection reset');
+    }
+    final proxy = proxyNextAnswer;
+    if (proxy != null) {
+      proxyNextAnswer = null;
+      return http.Response('<html>Gateway error</html>', proxy); // the reverse proxy gave up, the step is written
     }
     return _json(200, result);
   }

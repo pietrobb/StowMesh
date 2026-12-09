@@ -2,12 +2,14 @@
 
 Pripojenie k databáze z premenných prostredia:
     STOWMESH_DB_DIALECT (postgresql | mssql), STOWMESH_DB_HOST, STOWMESH_DB_PORT, STOWMESH_DB_USER,
-    STOWMESH_DB_PASSWORD, STOWMESH_DB_NAME, voliteľne STOWMESH_POOL_SIZE (20), STOWMESH_SESSION_HOURS (24)
+    STOWMESH_DB_PASSWORD, STOWMESH_DB_NAME, voliteľne STOWMESH_POOL_SIZE (20), STOWMESH_SESSION_HOURS (24),
+    STOWMESH_TICK_SECONDS (60; plánovač v procese API, 0 = vypnutý),
+    STOWMESH_IDLE_MINUTES (30; relácia bez požiadavky dlhšie vyprší, 0 = iba STOWMESH_SESSION_HOURS)
 
-    python -m stowmesh.api serve --host 0.0.0.0 --port 8080
-    python -m stowmesh.api serve --no-docs                    # bez popisu API (/docs, /openapi.json) na internete
+    python -m stowmesh.api serve --host 127.0.0.1 --port 8080   # za reverznou proxy s TLS
+    python -m stowmesh.api serve --docs                       # aj popis API (/docs, /openapi.json) — vývoj, skúšky
     python -m stowmesh.api device RF-07 --kind scanner        # zariadenie + jeho token (zobrazí sa iba raz)
-    python -m stowmesh.api device RF-07 --server http://10.0.0.5:8080   # aj kód pripojenia pre QR (app/)
+    python -m stowmesh.api device RF-07 --server https://wms.example.com   # aj kód pripojenia pre QR (app/)
     python -m stowmesh.api service ERP-1 erp_adapter --erp ERP1   # token adaptéra ERP viazaný na svoj systém ERP
     python -m stowmesh.api service PC-KANC ucto               # token služobného účtu bez systému ERP
     python -m stowmesh.api pin jano                           # nastaví PIN (pýta sa)
@@ -36,11 +38,14 @@ def main():
     s = sub.add_parser("serve")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8080)
-    s.add_argument("--no-docs", action="store_true", help="bez /docs, /redoc a /openapi.json (server na internete)")
+    s.add_argument("--docs", action="store_true", help="zapne /docs, /redoc a /openapi.json (nie na internete)")
+    s.add_argument("--no-docs", action="store_true", help=argparse.SUPPRESS)   # predvolené; staré jednotky služby
+    s.add_argument("--tick-seconds", type=int, default=int(os.environ.get("STOWMESH_TICK_SECONDS", 60)),
+                   help="interval plánovača v procese API (wave_tick pre každý sklad); 0 = vypnutý (60)")
     d = sub.add_parser("device")
     d.add_argument("code")
     d.add_argument("--kind", default="scanner", choices=("scanner", "printer", "pc", "scale"))
-    d.add_argument("--server", help="adresa servera pre čítačky (napr. http://10.0.0.5:8080) — vypíše aj kód "
+    d.add_argument("--server", help="adresa servera pre čítačky (napr. https://wms.example.com) — vypíše aj kód "
                                     "pripojenia na QR")
     sv = sub.add_parser("service")
     sv.add_argument("device_code")
@@ -59,7 +64,8 @@ def main():
             from .app import create_app
             logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
             uvicorn.run(create_app(db, session_hours=float(os.environ.get("STOWMESH_SESSION_HOURS", 24)),
-                                   docs=not a.no_docs),
+                                   idle_minutes=int(os.environ.get("STOWMESH_IDLE_MINUTES", 30)),
+                                   docs=a.docs, tick_seconds=a.tick_seconds),
                         host=a.host, port=a.port)
         elif a.cmd == "device":
             auth.register_device(db, a.code, a.kind)

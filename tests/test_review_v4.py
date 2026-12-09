@@ -1,4 +1,4 @@
-"""Nálezy recenzie v4c — po úprave v4 regresné testy (Z20, Z21, Z33)."""
+"""Nálezy N/V (docs/decisions.md) — regresné testy (Z20, Z21, Z33)."""
 from stowmesh.domain import _insert
 
 S = "stowmesh"

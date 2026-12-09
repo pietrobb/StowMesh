@@ -2,18 +2,36 @@
 výpožičky (u koho čo je, po termíne, história podľa držiteľa a artikla).
 
 Pravidlá ako v reads.py. Token adaptéra ERP tieto čítania nesmie — výdaj dostane ako správu stock.issued,
-výpožičky a držiteľov nevidí vôbec.
+výpožičky a držiteľov nevidí vôbec. Osobné údaje (M13): držiteľov a výpožičky vidí iba požičiavanie, kancelária
+a vedúci; ostatným skladovým rolám výdaj neukáže, kto ho urobil a komu išiel.
 """
 from datetime import date
 
 from fastapi import APIRouter, Depends, Query, Request
 
 from ..core import S, normalize_code
-from .auth import Principal, staff
+from .auth import Principal, staff, user
+from .errors import ApiError
 from .documents import _filters, _not_found
 from .reads import MAX_LIMIT, page, row_out
 
 router = APIRouter(prefix="/v1", tags=["čítanie"], dependencies=[Depends(staff)])
+PEOPLE_ROLES = frozenset(("lender", "office", "supervisor"))
+ISSUE_HIDDEN = ("created_by", "created_by_name", "recipient")
+
+
+def loan_reader(who: Principal = Depends(user)) -> Principal:
+    if not who.roles & PEOPLE_ROLES:
+        raise ApiError(403, "forbidden", f"Výpožičky vidí iba rola {' alebo '.join(sorted(PEOPLE_ROLES))}")
+    return who
+
+
+def _issue_out(r, who):
+    out = row_out(r)
+    if not who.roles & PEOPLE_ROLES:
+        for k in ISSUE_HIDDEN:
+            out.pop(k, None)
+    return out
 
 
 @router.get("/issue-reasons", summary="Dôvody výdaja bez dokladu")
@@ -33,7 +51,7 @@ ISSUE_FROM = f"""FROM {S}.stock_issue i JOIN {S}.issue_reason r ON r.code = i.re
 
 
 @router.get("/issues", summary="Výdaje bez dokladu (filtre: sklad, dôvod, výpožička), najnovšie nakoniec")
-def issues(request: Request, warehouse_id: int | None = None,
+def issues(request: Request, who: Principal = Depends(user), warehouse_id: int | None = None,
            reason_code: list[str] = Query([], description="Jeden alebo viac dôvodov"),
            loan_id: int | None = None, after_id: int = 0, limit: int = Query(100, ge=1, le=MAX_LIMIT)):
     p = {"after": after_id}
@@ -42,11 +60,11 @@ def issues(request: Request, warehouse_id: int | None = None,
     with request.app.state.db.connect() as c:
         rows, nxt = page(c, ISSUE, f"{ISSUE_FROM} WHERE {' AND '.join(where)}", p,
                          order="i.id", last="issue_id", limit=limit)
-    return {"rows": [row_out(r) for r in rows], "next_after_id": nxt}
+    return {"rows": [_issue_out(r, who) for r in rows], "next_after_id": nxt}
 
 
 @router.get("/issues/{issue_id}", summary="Výdaj s riadkami (lokácia, artikel, dávka, počet, blokovanie)")
-def issue(issue_id: int, request: Request):
+def issue(issue_id: int, request: Request, who: Principal = Depends(user)):
     p = {"i": issue_id}
     with request.app.state.db.connect() as c:
         head = c.one(f"SELECT {ISSUE} {ISSUE_FROM} WHERE i.id = %(i)s", p)
@@ -57,7 +75,7 @@ SELECT m.id AS movement_id, m.from_location_id AS location_id, l.code AS locatio
        it.name AS item_name, it.uom, m.lot_id, m.from_hold AS hold_code, m.qty
   FROM {S}.stock_movement m JOIN {S}.location l ON l.id = m.from_location_id JOIN {S}.item it ON it.id = m.item_id
  WHERE m.issue_id = %(i)s ORDER BY m.id""", p)
-    return {**row_out(head), "lines": [row_out(r) for r in lines]}
+    return {**_issue_out(head, who), "lines": [row_out(r) for r in lines]}
 
 
 # ------------------------------------------------------------------ držitelia a výpožičky
@@ -71,7 +89,7 @@ BORROWER_FROM = f"""FROM {S}.borrower b
 
 
 @router.get("/borrowers", summary="Držitelia výpožičiek (aj podľa identifikátora) s počtom nevrátených")
-def borrowers(request: Request, ident: str | None = Query(None, description="Identifikátor (sken karty)"),
+def borrowers(request: Request, _: Principal = Depends(loan_reader), ident: str | None = Query(None, description="Identifikátor (sken karty)"),
               active: bool | None = None, user_id: int | None = None,
               after_id: int = 0, limit: int = Query(100, ge=1, le=MAX_LIMIT)):
     p = {"after": after_id, "today": date.today()}
@@ -100,7 +118,7 @@ def _loan_out(r):
 
 
 @router.get("/loans", summary="Výpožičky (filtre: stav, po termíne, držiteľ, artikel, sklad)")
-def loans(request: Request, warehouse_id: int | None = None,
+def loans(request: Request, _: Principal = Depends(loan_reader), warehouse_id: int | None = None,
           status: list[str] = Query([], description="open, closed"),
           overdue: bool = Query(False, description="Iba otvorené po termíne vrátenia"),
           borrower_id: int | None = None, ident: str | None = Query(None, description="Identifikátor držiteľa"),
@@ -118,7 +136,7 @@ def loans(request: Request, warehouse_id: int | None = None,
 
 
 @router.get("/loans/{loan_id}", summary="Výpožička s pohybmi (požičanie, vrátenia, strata)")
-def loan(loan_id: int, request: Request):
+def loan(loan_id: int, request: Request, _: Principal = Depends(loan_reader)):
     p = {"n": loan_id, "today": date.today()}
     with request.app.state.db.connect() as c:
         head = c.one(f"SELECT {LOAN} {LOAN_FROM} WHERE n.id = %(n)s", p)

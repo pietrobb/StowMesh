@@ -1,9 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- servery v sklade často bežia iba na http v miestnej sieti -->
+    <!-- http only for hosts named at build time (STOWMESH_HTTP_HOSTS, see build.gradle.kts) -->
     <application
         android:label="Stowmesh"
-        android:usesCleartextTraffic="true"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

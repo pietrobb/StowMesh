@@ -1,4 +1,4 @@
--- Stowmesh — schéma v4 pre SQL Server 2017+ (návrh v4f, design/02_datovy_model.md kap. 8, Z1–Z38).
+-- Stowmesh — schéma v4 pre SQL Server 2017+ (popis: docs/data-model.md, rozhodnutia Z…: docs/decisions.md).
 -- Zdroj pravdy (nič sa negeneruje). Každú zmenu urobiť aj v schema.pg.sql;
 -- tests/test_schema_parity.py porovná katalógy oboch databáz po inštalácii.
 -- Databáza musí mať READ_COMMITTED_SNAPSHOT ON. PARAMETERIZATION nechať SIMPLE: FORCED nahradí parametrom aj konštantu
@@ -1017,7 +1017,7 @@ GO
 CREATE INDEX task_open ON stowmesh.task (warehouse_id, kind, priority DESC) WHERE status IN ('open', 'assigned', 'in_progress')
 GO
 
--- úloha vychystania = práca na riadku výdajky (recenzia v4f 4.1): najviac jedna živá na riadok
+-- úloha vychystania = práca na riadku výdajky (Z39): najviac jedna živá na riadok
 CREATE UNIQUE INDEX task_pick_line ON stowmesh.task (outbound_line_id) WHERE kind = 'pick' AND status IN ('open', 'assigned', 'in_progress')
 GO
 

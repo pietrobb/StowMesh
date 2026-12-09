@@ -14,7 +14,7 @@ def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_
                 tag_tracked=False, is_active=True, barcodes=None, fragile=None):
     """Artikel podľa kódu v ERP (erp_item_ref); bez väzby sa hľadá podľa SKU vlastníka ERP, inak sa založí.
     Vlastník = vlastník systému ERP. barcodes = celý zoznam čiarových kódov (None = nemeniť).
-    fragile = krehký tovar (poradie trasy „krehké nakoniec“, design/08 kap. 6.3; None = nemeniť)."""
+    fragile = krehký tovar (poradie trasy „krehké nakoniec“, docs/behaviour.md 3.5; None = nemeniť)."""
     code, sku = normalize_code(erp_code), str(sku).strip()
     if not code or not sku or not str(name).strip():
         raise DomainError("item_required", "Artikel potrebuje kód v ERP, SKU a názov")
@@ -25,8 +25,13 @@ def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_
                 weight_kg=_measure(weight_kg, "weight_kg"), volume_l=_measure(volume_l, "volume_l"))
     if fragile is not None:
         vals["fragile"] = bool(fragile)
-    ref = c.column(f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s",
-                   {"e": erp_system_id, "c": code})
+    ref_sql = f"SELECT item_id FROM {S}.erp_item_ref WHERE erp_system_id = %(e)s AND erp_code = %(c)s"
+    ref = c.column(ref_sql, {"e": erp_system_id, "c": code})
+    if not ref:
+        # M5: nová väzba pod zámkom systému ERP (ten istý berie map_item pri neznámom kóde) — doklad, ktorý kód
+        # práve nenašiel, je potom už potvrdený a premapovanie ho uvidí
+        lock(c, "erp_system", erp_system_id, "Systém ERP")
+        ref = c.column(ref_sql, {"e": erp_system_id, "c": code})
     if len(ref) > 1:
         raise DomainError("bad_state", f"Kód {code} patrí {len(ref)} artiklom — oprava v kmeňových dátach")
     item_id = ref[0] if ref else c.scalar(f"SELECT id FROM {S}.item WHERE owner_id = %(o)s AND sku = %(s)s",
@@ -43,11 +48,10 @@ def upsert_item(c, ctx, *, erp_system_id, erp_code, sku, name, uom="ks", weight_
         p = {**vals, "i": item_id}
         c.execute(f"UPDATE {S}.item SET {', '.join(f'{k} = %({k})s' for k in vals)}, "
                   f"updated_at = {NOW[c.dialect]} WHERE id = %(i)s", p)
-    remapped = []
     if not ref:
         insert(c, "erp_item_ref", dict(erp_system_id=erp_system_id, owner_id=owner, erp_code=code, item_id=item_id),
                returning=False)
-        remapped = remap_error_lines(c, ctx, erp_system_id, code)
+    remapped = remap_error_lines(c, ctx, erp_system_id, code)      # M5: vždy — je idempotentné
     if barcodes is not None:
         set_barcodes(c, item_id, barcodes)
     return {"item_id": item_id, "created": created, **({"remapped": remapped} if remapped else {})}
@@ -74,7 +78,11 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
 
 def set_barcodes(c, item_id, barcodes):
     """Celý zoznam čiarových kódov artikla (chýbajúce sa zmažú, nové pridajú)."""
+    if isinstance(barcodes, (str, bytes)) or not hasattr(barcodes, "__iter__"):
+        raise DomainError("bad_payload", "Čiarové kódy sú zoznam")
     wanted = sorted({str(b).strip() for b in barcodes if str(b).strip()})
+    if any(not 4 <= len(b) <= 64 or not b.isprintable() for b in wanted):     # M23: ako add_item_barcodes
+        raise DomainError("bad_payload", "Čiarový kód musí mať 4 až 64 tlačiteľných znakov")
     p = {"i": item_id}
     c.execute(f"DELETE FROM {S}.item_barcode WHERE item_id = %(i)s"
               + (f" AND barcode NOT IN ({in_list('b', wanted, p)})" if wanted else ""), p)

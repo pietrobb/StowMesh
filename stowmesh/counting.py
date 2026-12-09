@@ -12,6 +12,8 @@ COUNT_ROLES = ("counter", "supervisor")
 
 
 def _new_count_location(c, ctx, doc_id, wh, loc, *, scope="full", item_id=None, parent_id=None, status="pending"):
+    if effective(c, loc.id).effective_kind == "loan":     # M4: každá cesta k počítaniu (aj prepočet zo signálu)
+        raise DomainError("bad_location", "Lokácia výpožičiek sa neinventarizuje — kontrolou je prehľad výpožičiek")
     vals = dict(count_id=doc_id, warehouse_id=wh, location_id=loc.id, location_kind=loc.kind, parent_id=parent_id,
                 scope=scope, item_id=item_id, status=status)
     if status == "counting":
@@ -188,7 +190,7 @@ def _ensure_hold_code(c, code, name):
 
 
 def _surplus_lot(c, item_id, live):
-    """Dávka prebytku (v4f R4): dávka živej zásoby artikla na lokácii, ak nečaká na potvrdenie ERP; inak vlastná
+    """Dávka prebytku (R4): dávka živej zásoby artikla na lokácii, ak nečaká na potvrdenie ERP; inak vlastná
     dávka inventúry bez príjmu — hneď rezervovateľná, FIFO dátum najstaršej živej dávky artikla (inak dnešok)
     a dátum spotreby tej, ktorá expiruje najskôr (P1: opatrnejší odhad).
     Cudzia dávka príjmu by nájdený tovar zablokovala a príjmu by pripísala kusy, ktoré neprišli."""

@@ -1,6 +1,7 @@
 """Spoločné fixtúry: každý testovací modul dostane vlastnú čistú databázu na PostgreSQL aj SQL Serveri.
 Po module beží kontrolór invariantov — každá odchýlka = chyba testu."""
 import uuid
+from contextlib import contextmanager
 from decimal import Decimal
 
 import pytest
@@ -52,6 +53,16 @@ class World:
         self.boss_ctx = Ctx(user_id=self.boss)
         self.clerk_ctx = Ctx(user_id=self.clerk)
         self.doc = 0
+
+    @contextmanager
+    def deferred_replans(self):
+        """Požiadavky na preplánovanie z potvrdených krokov ostanú otvorené — test ich spracuje sám (súbeh,
+        medzistav). Inak ich run() spracuje hneď po kroku (M1)."""
+        self.db.defer_replans = True
+        try:
+            yield
+        finally:
+            self.db.defer_replans = False
 
     def do(self, command, ctx=None, **kw):
         """Krok zo zariadenia dostane nové ID kroku (Z8), ako by ho vygenerovala čítačka."""
