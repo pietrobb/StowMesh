@@ -152,17 +152,20 @@ def plan_ids(plan):
     return [sid for ids in plan[0].values() for sid in ids]
 
 
-def _allocate_lines(c, ctx, order, lines, plan=None):
+def _allocate_lines(c, ctx, order, lines, plan=None, limit=None):
     """Rezervuje zvyšok riadkov (zamknutých volajúcim). Vráti {line_id: (got, missing)}.
     Bez plan zamkne kandidátov sám (zámky podľa id, D3). Volajúci, ktorý drží aj vlastnú zásobu (preplánovanie),
     si kandidátov naplánuje vopred (plan_candidates) a zamkne ich spolu so svojou zásobou jedným príkazom (R5) —
     druhá dávka zámkov by porušila poradie podľa id a viedla k deadlockom. Ak zamknutá zásoba už nepokryje potrebu
-    a ďalšie kandidáty ostali nezamknuté, zopakuje sa transakcia."""
+    a ďalšie kandidáty ostali nezamknuté, zopakuje sa transakcia. limit {item_id: qty}: najviac toľko nových
+    rezervácií artikla spolu — voľný stav sa číta po zmenách volajúceho v tej istej transakcii (X1)."""
     need = {ln.id: ln.qty_ordered - ln.qty_allocated - ln.qty_picked - ln.qty_short for ln in lines}
+    budget = dict(limit or {})
     item_need = {}
     for ln in lines:
         if need[ln.id] > 0:
             item_need[ln.item_id] = item_need.get(ln.item_id, 0) + need[ln.id]
+    item_need = {i: min(q, budget.get(i, q)) for i, q in item_need.items()}
     if plan is None:
         cand, rest, _ = plan = plan_candidates(c, order.warehouse_id, item_need, order_id=order.id)
         free = _free_after_writeoff(c, [Row({**r, "free": r.qty - r.allocated_qty})
@@ -181,9 +184,11 @@ def _allocate_lines(c, ctx, order, lines, plan=None):
     for ln in lines:
         got, task_id = Decimal(0), None
         for sid in cand.get(ln.item_id, []):
-            take = min(free.get(sid, 0), need[ln.id] - got)
+            take = min(free.get(sid, 0), need[ln.id] - got, budget.get(ln.item_id, need[ln.id]))
             if take <= 0:
                 continue
+            if ln.item_id in budget:
+                budget[ln.item_id] -= take
             task_id = task_id or line_task(c, ctx, order, ln)
             aid = insert(c, "allocation", dict(outbound_line_id=ln.id, order_id=order.id, stock_id=sid,
                                                item_id=ln.item_id, warehouse_id=order.warehouse_id, task_id=task_id,

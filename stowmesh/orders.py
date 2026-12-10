@@ -2,10 +2,10 @@
 import json
 from decimal import Decimal
 
-from .core import (CONTESTING_REPLAN, S, DomainError, cancel_replans, emit, in_list, insert, lock, lock_ids, lock_open,
+from .core import (CONTESTING_REPLAN, D, S, DomainError, cancel_replans, emit, in_list, insert, lock, lock_ids, lock_open,
                    lock_stock, new_status, normalize_code, quantity, set_status, sets, shrink_allocation,
                    change_allocated)
-from .outbound import _allocate_lines, _order_progress, _settle_line, plan_candidates, plan_ids, refill_short
+from .outbound import _allocate_lines, _candidates, _order_progress, _settle_line, plan_candidates, plan_ids, refill_short
 from .tasks import settle
 
 COMMANDS = ("create_inbound_order", "create_outbound_order", "change_outbound_order")
@@ -231,13 +231,13 @@ def _version_frees(old, wanted, by_line):
     return out
 
 
-def _uncontested(c, order, frees, alloc_rows, priority, due_at):
-    """J1: časť uvoľňovaného tovaru neuvoľnenej výdajky, o ktorú nikto nesúperí — výdajka si ho ponechá hneď
-    v tej istej transakcii (inak by ostala short a tovar dostala až v dorezervovaní po kroku; v tej medzere by ho
-    vzala ručná rezervácia s nižšou prioritou alebo by výdajka vypadla z uvoľňovanej vlny). Súper o artikel (H1):
-    požiadavka na preplánovanie (CONTESTING_REPLAN) cudzej rezervácie, alebo iná výdajka short s otvoreným alebo
-    nedodaným riadkom artikla a vyšším poradím ako dorezervovanie (priorita, termín, id) — poradie podľa hlavičky
-    novej verzie."""
+def _version_limits(c, order, frees, alloc_rows, priority, due_at):
+    """Koľko si neuvoľnená výdajka smie pri novej verzii nových rezervácií vziať z artikla, ktorý uvoľňuje
+    {item_id: qty}; artikel bez súpera limit nemá (J1: tovar si ponechá hneď v tej istej transakcii). Súper (H1):
+    výdajka s vyšším poradím ako dorezervovanie (priorita, termín, id; poradie C podľa hlavičky novej verzie) —
+    jej rezervácia čaká na preplánovanie (CONTESTING_REPLAN, X3: iba výdajka s vyšším poradím), alebo je short
+    s otvoreným alebo nedodaným riadkom artikla. Limit = voľný tovar artikla vrátane uvoľňovaného − potreba súperov
+    (X1: aj tovar, ktorý už na riadku zásoby ležal voľný; X2: súperom sa odloží iba to, čo potrebujú)."""
     item_of = {a.stock_id: a.item_id for a in alloc_rows}
     items = sorted({item_of[sid] for sid in frees})
     if not items:
@@ -246,20 +246,26 @@ def _uncontested(c, order, frees, alloc_rows, priority, due_at):
         due = "o.due_at IS NOT NULL OR (o.due_at IS NULL AND o.id < %(o)s)"
     else:
         due = "o.due_at < %(d)s OR (o.due_at = %(d)s AND o.id < %(o)s)"
-    contested = set()
+    ahead = f"o.id <> %(o)s AND (o.priority > %(p)s OR (o.priority = %(p)s AND ({due})))"
+    need = {}
     for k in range(0, len(items), 1000):                 # SQL Server: najviac 2 100 parametrov v príkaze
         p = {"wh": order.warehouse_id, "o": order.id, "p": priority, **({"d": due_at} if due_at is not None else {})}
         cond = f"IN ({in_list('i', items[k:k + 1000], p)})"
-        contested |= set(c.column(
-            f"SELECT r.item_id FROM {S}.replan_request r WHERE r.warehouse_id = %(wh)s AND r.item_id {cond} "
-            f"AND {CONTESTING_REPLAN} AND NOT EXISTS (SELECT 1 FROM {S}.allocation oa "
-            "WHERE oa.id = r.allocation_id AND oa.order_id = %(o)s)", p))
-        contested |= set(c.column(
-            f"SELECT l.item_id FROM {S}.outbound_order o JOIN {S}.outbound_line l ON l.order_id = o.id "
-            "WHERE o.warehouse_id = %(wh)s AND o.status = 'short' AND o.id <> %(o)s "
-            f"AND l.status IN ('open', 'short') AND l.item_id {cond} "
-            f"AND (o.priority > %(p)s OR (o.priority = %(p)s AND ({due})))", p))
-    return {sid: q for sid, q in frees.items() if item_of[sid] not in contested}
+        for r in c.all(
+                f"SELECT a.item_id, SUM(a.qty - a.picked_qty - a.short_qty) AS q FROM {S}.allocation a "
+                f"JOIN {S}.outbound_order o ON o.id = a.order_id WHERE a.status = 'open' AND a.item_id {cond} "
+                f"AND a.id IN (SELECT r.allocation_id FROM {S}.replan_request r WHERE r.warehouse_id = %(wh)s "
+                f"AND r.item_id {cond} AND {CONTESTING_REPLAN}) AND {ahead} GROUP BY a.item_id", p) + c.all(
+                f"SELECT l.item_id, SUM(l.qty_ordered - l.qty_allocated - l.qty_picked - l.qty_short) AS q "
+                f"FROM {S}.outbound_order o JOIN {S}.outbound_line l ON l.order_id = o.id "
+                "WHERE o.warehouse_id = %(wh)s AND o.status = 'short' "
+                f"AND l.status IN ('open', 'short') AND l.item_id {cond} AND {ahead} GROUP BY l.item_id", p):
+            if D(r.q) > 0:
+                need[r.item_id] = need.get(r.item_id, Decimal(0)) + D(r.q)
+    if not need:
+        return {}
+    pool = _candidates(c, order.warehouse_id, sorted(need), extra_free=frees)
+    return {i: max(sum((x[1] for x in pool.get(i, [])), Decimal(0)) - q, Decimal(0)) for i, q in need.items()}
 
 
 def _version_problems(order, old, new):
@@ -351,17 +357,17 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
     for a in alloc_rows:
         by_line.setdefault(a.outbound_line_id, []).append(a)
     wanted = {lid: qty for lid, _, qty in new}
-    plan = None
+    plan, limit = None, {}
     if order.status != "new":
         frees = _version_frees(old, wanted, by_line)
-        # H1: vlastný uvoľňovaný tovar si uvoľnená výdajka ponechá; neuvoľnená iba pri artikloch bez súpera (J1),
-        # inak ho prenechá súperiacej požiadavke (Q1, S5). H5: uvoľňované rezervácie nie sú zastávkou pri
-        # rezervácii podľa vzdialenosti
-        own = frees if order.status in ("released", "picking") else _uncontested(
-            c, order, frees, alloc_rows, order.priority if priority is None else priority,
-            order.due_at if due_at is None else due_at)
-        plan = plan_candidates(c, order.warehouse_id, _version_need(c, order, old, new), order_id=order.id,
-                               extra_free=own, leaving=frees)
+        # H1: vlastný uvoľňovaný tovar si uvoľnená výdajka ponechá; neuvoľnená pri artikloch bez súpera tiež (J1),
+        # inak súperom s vyšším poradím nechá voľné toľko, koľko potrebujú (Q1, S5, X1–X3). H5: uvoľňované
+        # rezervácie nie sú zastávkou pri rezervácii podľa vzdialenosti
+        if order.status not in ("released", "picking"):
+            limit = _version_limits(c, order, frees, alloc_rows, order.priority if priority is None else priority,
+                                    order.due_at if due_at is None else due_at)
+        need = {i: min(q, limit.get(i, q)) for i, q in _version_need(c, order, old, new).items()}
+        plan = plan_candidates(c, order.warehouse_id, need, order_id=order.id, extra_free=frees, leaving=frees)
     lock_stock(c, [a.stock_id for a in alloc_rows] + (plan_ids(plan) if plan else []))
 
     touched, changed, removed, added = [], 0, 0, 0
@@ -406,7 +412,7 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
 
     if order.status != "new":                   # rezervovaná výdajka sa prerezervuje hneď; nová čaká na allocate
         lines_now = list(lock_ids(c, "outbound_line", touched).values())
-        _allocate_lines(c, ctx, order, [ln for ln in lines_now if ln.status != "cancelled"], plan=plan)
+        _allocate_lines(c, ctx, order, [ln for ln in lines_now if ln.status != "cancelled"], plan=plan, limit=limit)
         for ln in lines_now:
             _settle_line(c, ctx, order, ln.id)
         status = _order_progress(c, ctx, lock(c, "outbound_order", order.id, "Výdajka"))
