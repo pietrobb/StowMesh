@@ -197,7 +197,7 @@ def test_Q7_bad_tick_does_not_break_other_subcommands(monkeypatch):
     class FakeDb:
         def close(self):
             closed.append(True)
-    monkeypatch.setattr(cli, "database", FakeDb)
+    monkeypatch.setattr(cli, "database", lambda serve=True: FakeDb())
     monkeypatch.setattr(cli.auth, "revoke_device", lambda db, code: 0)
     for bad in ("30.5", "inf"):
         monkeypatch.setenv("STOWMESH_TICK_SECONDS", bad)

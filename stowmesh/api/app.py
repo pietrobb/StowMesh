@@ -35,6 +35,9 @@ def _env_number(name, value, default, kind=float, upper=None, least=0, zero=True
         value = float(raw)
     except OverflowError:
         raise ValueError(f"{label} = {raw}: číslo je príliš veľké") from None
+    # H4: 0.<400 núl>1 alebo Fraction(1, 10**400) sa vo float zmení na 0 — potichu by vypli limit alebo plánovač
+    if value == 0 and (re.search(r"[1-9]", raw) if isinstance(raw, str) else raw != 0):
+        raise ValueError(f"{label} = {raw}: číslo je príliš malé")
     if kind is int and math.isfinite(value):
         if not value.is_integer():
             raise ValueError(f"{label} = {raw}: musí byť celé číslo")
@@ -56,6 +59,7 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
     # Q7: relácia aspoň 1 min (kratšia by vypršala hneď po prihlásení), plánovač 0 (vypnutý) alebo aspoň 1 s
     session_hours = _env_number("STOWMESH_SESSION_HOURS", session_hours, 24, upper=24 * 366, least=1 / 60, zero=False)
     idle_minutes = _env_number("STOWMESH_IDLE_MINUTES", idle_minutes, 30, kind=int, upper=60 * 24 * 366)
+    tick_source = "STOWMESH_TICK_SECONDS" if tick_seconds is None else "tick_seconds"     # H4: varovanie menuje zdroj
     tick_seconds = _env_number("STOWMESH_TICK_SECONDS", tick_seconds, 0, upper=86400, least=1)
 
     @asynccontextmanager
@@ -64,7 +68,7 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
         if sch:
             sch.start()
         else:
-            log.warning("plánovač v procese API nebeží (STOWMESH_TICK_SECONDS = 0): opustené jazdy, vlny šablón, "
+            log.warning(f"plánovač v procese API nebeží ({tick_source} = 0): opustené jazdy, vlny šablón, "
                         "preplánovanie a dorezervovanie musí spúšťať niečo iné (wave_tick pre každý sklad)")
         try:
             yield

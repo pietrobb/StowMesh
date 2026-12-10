@@ -137,7 +137,10 @@ for machines (the app shows its own text by code), the message for people.
 The text of a JSON body (NUL, lone surrogates, nesting depth) is checked before the token when the body is at most
 64 KB: such a body gets 422 even without a valid token. A larger body is read only after the token is checked, so
 without a valid token it gets 401 (or 403 for a device token without a signed-in user). The same input gets the
-same code whether its text is escaped (`\u00e9`) or not. A body sent with another `Content-Type` than JSON
-(`application/json`, `application/*+json` or none) is not checked; the endpoint refuses it as `invalid_request`.
+same code whether its text is escaped (`\u00e9`) or not; a body that is not valid JSON but whose quotes and
+brackets pair up and nest deeper than 64 levels may get `invalid_value` instead of `invalid_request`. A body sent
+with another `Content-Type` than JSON (`application/json`, `application/*+json` or none; read like FastAPI does,
+so surrounding whitespace of any kind and letter case do not matter) is not checked; the endpoint refuses it as
+`invalid_request`.
 
 Messages and OpenAPI summaries are currently in Slovak; the codes are stable and language-neutral.

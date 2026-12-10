@@ -5,6 +5,7 @@ na HTTP stav: forbidden 403, not_found 404, chybné zadanie 422, všetko ostatn�
 zásoby …) 409. Hodnota, ktorú odmietne databáza (CHECK, dĺžka, rozsah) = 422 invalid_value. Plný zásobník
 spojení = 503 s Retry-After; neočakávaná chyba databázy = 500 bez podrobností.
 """
+import email.message
 import json
 import logging
 import re
@@ -73,28 +74,39 @@ _SHALLOW = re.compile(_nested)
 INLINE_CHECK = 1024 * 1024           # T1: väčšie telo (iba s prihlásením) sa meria mimo slučky udalostí
 
 
-def _depth_ok(body):
-    """True = telo nie je vnorené hlbšie, než dovoľuje _body_problem (pre platný JSON presne; pre neplatný na tom
-    nezáleží — json.loads ho odmietne). Bez parsovania: escape \\\\ a \\" preč, nechať iba zátvorky a úvodzovky,
-    vyhodiť obsah reťazcov, potom jeden posesívny regulárny výraz. Dve susedné úvodzovky sú prázdny reťazec alebo
-    dva reťazce bez zátvorky medzi nimi — ich vyhodenie štruktúru nezmení a split je potom lacný."""
+def _structure(body):
+    """Zátvorky tela mimo reťazcov; None = nepárne úvodzovky (nie je JSON). Escape \\\\ a \\" preč, nechať iba
+    zátvorky a úvodzovky, vyhodiť obsah reťazcov. Dve susedné úvodzovky sú prázdny reťazec alebo dva reťazce bez
+    zátvorky medzi nimi — ich vyhodenie štruktúru nezmení a split je potom lacný."""
     t = body.replace(b"\\\\", b"").replace(b'\\"', b"").translate(None, _STRUCTURE_ONLY).replace(b'""', b"")
     if b'"' in t:
         parts = t.split(b'"')
         if len(parts) % 2 == 0:
-            return False
+            return None
         t = b"".join(parts[::2])
-    return _SHALLOW.fullmatch(t) is not None
+    return t
+
+
+def _depth_ok(body):
+    """True = telo nie je vnorené hlbšie, než dovoľuje _body_problem (pre platný JSON presne; pre neplatný na tom
+    nezáleží — json.loads ho odmietne). Bez parsovania: _structure, potom jeden posesívny regulárny výraz."""
+    t = _structure(body)
+    return t is not None and _SHALLOW.fullmatch(t) is not None
 
 
 def _json_body(scope):
     """T6: telo sa kontroluje iba vtedy, keď ho FastAPI číta ako JSON — bez Content-Type, application/json alebo
-    application/*+json (inak ho koncový bod odmietne sám, rovnako pri plytkom aj hlbokom tele)."""
+    application/*+json (inak ho koncový bod odmietne sám, rovnako pri plytkom aj hlbokom tele). H3: hlavička sa
+    číta ako vo FastAPI — latin-1 a email.message (str.strip odstráni aj \\xa0 a \\x85, ktoré h11 prepustí)."""
     head = next((v for k, v in scope.get("headers") or () if k == b"content-type"), None)   # prvá ako Starlette
     if not head:
         return True
-    kind = head.split(b";", 1)[0].strip().lower()
-    return kind == b"application/json" or (kind.startswith(b"application/") and kind.endswith(b"+json"))
+    message = email.message.Message()
+    message["content-type"] = head.decode("latin-1")
+    if message.get_content_maintype() != "application":
+        return False
+    sub = message.get_content_subtype()
+    return sub == "json" or sub.endswith("+json")
 
 
 class InputGuard:
@@ -181,11 +193,17 @@ def _body_problem(body, text=True):
     """Chyba textu v tele. Q6: hĺbka sa počíta od koreňa tela — o úroveň voľnejšie ako doména a inbox, ktoré ju
     počítajú od argumentov príkazu a od payload (rovnaký vstup = rovnaká odpoveď s escape aj bez neho).
     T1: bez podozrivého textu môže byť chybou iba hĺbka — tá sa zmeria v C a pomalý prechod bad_text sa vynechá.
-    Hĺbka sa meria na texte tela, takže sa počíta aj hodnota zdvojeného kľúča, ktorú json.loads zahodí."""
+    Hĺbka sa meria na texte tela, takže sa počíta aj hodnota zdvojeného kľúča, ktorú json.loads zahodí.
+    H2: bez podozrivého textu sa telo neparsuje ani vtedy, keď je hlboké — stačí, že úvodzovky aj počty zátvoriek
+    sedia (inak to nie je JSON a parsovanie rozhodne, že odpovie koncový bod)."""
     deep = f"Údaje sú vnorené hlbšie ako {MAX_DEPTH} úrovní"
-    shallow = _depth_ok(body)
-    if not text and shallow:
-        return None
+    t = _structure(body)
+    shallow = t is not None and _SHALLOW.fullmatch(t) is not None
+    if not text:
+        if shallow:
+            return None
+        if t is not None and t.count(b"{") + t.count(b"[") == t.count(b"}") + t.count(b"]"):
+            return deep
     try:
         data = json.loads(body)
     except ValueError:                                 # nie je JSON: odpovie koncový bod

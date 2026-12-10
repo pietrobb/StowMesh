@@ -319,10 +319,13 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
     for a in alloc_rows:
         by_line.setdefault(a.outbound_line_id, []).append(a)
     wanted = {lid: qty for lid, _, qty in new}
-    plan = plan_candidates(c, order.warehouse_id, _version_need(c, order, old, new), order_id=order.id,
-                           extra_free=_version_frees(old, wanted, by_line)) \
-        if order.status != "new" \
-        else None
+    plan = None
+    if order.status != "new":
+        frees = _version_frees(old, wanted, by_line)
+        # H1: vlastný uvoľňovaný tovar iba pri uvoľnenej výdajke; neuvoľnená ho prenechá súperiacej požiadavke
+        # (Q1, S5). H5: uvoľňované rezervácie nie sú zastávkou pri rezervácii podľa vzdialenosti
+        plan = plan_candidates(c, order.warehouse_id, _version_need(c, order, old, new), order_id=order.id,
+                               extra_free=frees if order.status in ("released", "picking") else None, leaving=frees)
     lock_stock(c, [a.stock_id for a in alloc_rows] + (plan_ids(plan) if plan else []))
 
     touched, changed, removed, added = [], 0, 0, 0

@@ -78,18 +78,23 @@ def _free_after_writeoff(c, rows):
     return out
 
 
-def _near_first(c, wh, cand_free, item_need, order_id):
+def _near_first(c, wh, cand_free, item_need, order_id, leaving=None):
     """docs/behaviour.md 3.5 (nastavenie pick_alloc = distance): z dávok, ktoré sú najviac pick_alloc_days novšie
     ako najstaršia zostávajúca, sa berie tá najbližšie k zastávkam, ktoré výdajka už má (aj vybraným práve teraz).
     Zastávky bez výberu (artikel, ktorého prvé okno je na jednom mieste) platia od začiatku pre všetky artikle;
     artikle idú od najmenšieho výberu (počet miest v prvom okne), potom podľa id — výsledok nezávisí od toho,
-    v akom poradí boli artikle založené. Bez modelu priestoru alebo bez zastávky ostáva FIFO."""
+    v akom poradí boli artikle založené. Bez modelu priestoru alebo bez zastávky ostáva FIFO.
+    leaving {stock_id: množstvo}: rezervácie, ktoré volajúci v tej istej transakcii uvoľní — nie sú zastávkou (H5)."""
     m = route.model(c, wh)
     if m is None:
         return cand_free
     days = timedelta(days=int(setting(c, wh, "pick_alloc_days")))
-    near = c.column(f"SELECT DISTINCT st.location_id FROM {S}.allocation a JOIN {S}.stock st ON st.id = a.stock_id "
-                    "WHERE a.order_id = %(o)s AND a.status = 'open'", {"o": order_id}) if order_id else []
+    held = {}
+    for r in c.all(f"SELECT st.location_id, a.stock_id, a.qty - a.picked_qty - a.short_qty AS rest "
+                     f"FROM {S}.allocation a JOIN {S}.stock st ON st.id = a.stock_id "
+                     "WHERE a.order_id = %(o)s AND a.status = 'open'", {"o": order_id}) if order_id else ():
+        held[r.stock_id] = (r.location_id, held.get(r.stock_id, (None, Decimal(0)))[1] + D(r.rest))
+    near = sorted({loc for sid, (loc, rest) in held.items() if rest > (leaving or {}).get(sid, Decimal(0))})
     locs = route.locations(c, {r[3] for rows in cand_free.values() for r in rows} | set(near))
     modes = route.modes_of(m, None)
     anchors = [locs[x] for x in sorted(set(near)) if x in locs]
@@ -122,14 +127,14 @@ def _near_first(c, wh, cand_free, item_need, order_id):
     return {i: out[i] for i in sorted(out)}
 
 
-def plan_candidates(c, wh, item_need, exclude_eff=(), order_id=None, extra_free=None):
+def plan_candidates(c, wh, item_need, exclude_eff=(), order_id=None, extra_free=None, leaving=None):
     """Kandidáti zásoby (bez zámku) v poradí FIFO (alebo podľa vzdialenosti k zastávkam výdajky order_id, ak to
     sklad nastavil) — iba toľko riadkov, koľko podľa prečítaného stavu pokryje potrebu {item_id: qty}.
     Vráti (cand {item_id: [stock_id]}, rest = artikle, pri ktorých ďalšie kandidáty ostali, plánovaná potreba);
-    väčšia skutočná potreba pri rezervácii = Retry. extra_free: pozri _candidates."""
+    väčšia skutočná potreba pri rezervácii = Retry. extra_free: pozri _candidates; leaving: pozri _near_first."""
     cand_free = _candidates(c, wh, sorted(i for i, q in item_need.items() if q > 0), exclude_eff, extra_free)
     if cand_free and setting(c, wh, "pick_alloc") == "distance":
-        cand_free = _near_first(c, wh, cand_free, item_need, order_id)
+        cand_free = _near_first(c, wh, cand_free, item_need, order_id, leaving)
     cand, rest = {}, set()
     for item, rows in cand_free.items():
         covered = Decimal(0)

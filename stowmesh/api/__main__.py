@@ -24,10 +24,12 @@ from ..db import Database
 from . import auth
 
 
-def database():
+def database(serve=True):
+    """serve=False: krátky podpríkaz (device, revoke …) — STOWMESH_POOL_SIZE sa nečíta, preklep v ňom tak
+    nezablokuje napr. zneplatnenie strateného zariadenia (H5)."""
     from .app import _env_number
     e = os.environ
-    pool = _env_number("STOWMESH_POOL_SIZE", None, 20, kind=int, upper=1000, least=1, zero=False)   # T5
+    pool = _env_number("STOWMESH_POOL_SIZE", None, 20, kind=int, upper=1000, least=1, zero=False) if serve else 2  # T5
     return Database(e["STOWMESH_DB_DIALECT"], host=e["STOWMESH_DB_HOST"], port=e["STOWMESH_DB_PORT"],
                     user=e["STOWMESH_DB_USER"], password=e["STOWMESH_DB_PASSWORD"], dbname=e["STOWMESH_DB_NAME"],
                     pool_size=pool)
@@ -43,7 +45,8 @@ def main():
     s.add_argument("--docs", action="store_true", help="zapne /docs, /redoc a /openapi.json (nie na internete)")
     s.add_argument("--no-docs", action="store_true", help=argparse.SUPPRESS)   # predvolené; staré jednotky služby
     # Q7: premennú prostredia číta až create_app (zlá hodnota nezhodí iné podpríkazy a hranice sú na jednom mieste)
-    s.add_argument("--tick-seconds", type=float, default=None,
+    # H4: text, nie float — overí ho create_app rovnako ako premennú (float by prijal 1e-400, -0, 1_0 aj medzery)
+    s.add_argument("--tick-seconds", default=None,
                    help="interval plánovača v procese API (wave_tick pre každý sklad); 0 = vypnutý "
                         "(inak STOWMESH_TICK_SECONDS, inak 60)")
     d = sub.add_parser("device")
@@ -61,7 +64,7 @@ def main():
     r.add_argument("code")
     a = ap.parse_args()
 
-    db = database()
+    db = database(serve=a.cmd == "serve")
     try:
         if a.cmd == "serve":
             import uvicorn

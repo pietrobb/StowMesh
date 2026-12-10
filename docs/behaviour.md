@@ -88,7 +88,11 @@ Each process: trigger → steps → result → rules.
 - Missing goods: the line waits for goods with the missing quantity; allocation is repeated when goods arrive or
   when a cancelled or changed order releases them, in order of priority, due time and age. Open replan requests of
   the item that compete for free goods are processed first — a released order that lost its allocation comes before
-  orders not yet released. A request of a released allocation is cancelled with it.
+  orders not yet released. A request of a released allocation is cancelled with it. Refilling right after a step
+  allocates only the items that step freed or received; other waiting lines of the same order get their goods on
+  the next scheduler tick (about a minute). A new version of an order that is not released yet does not keep the
+  goods it is releasing for itself — they go to a competing request or a short order first; a released order's new
+  version may reuse its own goods.
 - Every allocation has an age and a holder; cancelling the order in the ERP releases allocations at once.
 - Free quantity is **never copied** to the item or location card.
 

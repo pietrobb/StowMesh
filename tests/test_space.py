@@ -541,3 +541,42 @@ def test_allocation_by_distance_within_days(sw, created):
     finally:
         w.set("pick_alloc", "fifo")
         w.set("pick_alloc_days", 0)
+
+
+def test_distance_ignores_stops_being_released(sw):
+    # H5 (v12): rezervácia, ktorú nová verzia výdajky práve uvoľní (leaving), nie je zastávkou — výdajka drží A pri
+    # S-DOCK; s touto zastávkou by B išla do S1A (vedľa), bez nej FIFO do staršej S2A
+    from stowmesh.outbound import plan_candidates
+    w, L = sw, sw.L
+    with w.db.begin() as c:
+        owner = c.scalar(f"SELECT owner_id FROM {S}.item WHERE id = %(i)s", {"i": w.x})
+        items = {}
+        for k in ("A", "B"):
+            items[k] = _insert(c, "item", dict(owner_id=owner, sku=f"LEAVE-{k}", name=k))
+            _insert(c, "erp_item_ref", dict(erp_system_id=w.erp, owner_id=owner, erp_code=f"LEAVE-{k}",
+                                            item_id=items[k]), returning=False)
+    for k, loc, age in (("A", "S-DOCK", 0), ("B", "S2A", 1), ("B", "S1A", 0)):
+        w.received_stock(f"LEAVE-{k}", 10, to=L[loc])
+        with w.db.begin() as c:
+            lot = c.scalar(f"SELECT lot_id FROM {S}.stock WHERE location_id = %(l)s AND item_id = %(i)s AND qty > 0",
+                           {"l": L[loc], "i": items[k]})
+            c.execute(f"UPDATE {S}.lot SET fifo_date = %(d)s WHERE id = %(id)s",
+                      {"d": c.scalar(f"SELECT fifo_date FROM {S}.lot WHERE id = %(id)s", {"id": lot})
+                       - timedelta(days=age), "id": lot})
+    w.set("pick_alloc", "distance")
+    w.set("pick_alloc_days", 1)
+    try:
+        o = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=w.next_doc("LEAVE"),
+                 erp_doc_no="LEAVE", lines=[("1", "LEAVE-A", 2)])["order_id"]
+        assert w.do("allocate", order_id=o)["status"] == "allocated"
+        with w.db.connect() as c:
+            dock = c.scalar(f"SELECT stock_id FROM {S}.allocation WHERE order_id = %(o)s AND status = 'open'", {"o": o})
+            where = {}
+            for name, leaving in (("held", None), ("part", {dock: 1}), ("all", {dock: 2})):
+                sid = plan_candidates(c, w.wh, {items["B"]: 1}, order_id=o, leaving=leaving)[0][items["B"]][0]
+                where[name] = c.scalar(f"SELECT location_id FROM {S}.stock WHERE id = %(s)s", {"s": sid})
+        assert where == {"held": L["S1A"], "part": L["S1A"], "all": L["S2A"]}
+        w.do("cancel_order", order_id=o, reason="koniec testu")
+    finally:
+        w.set("pick_alloc", "fifo")
+        w.set("pick_alloc_days", 0)
