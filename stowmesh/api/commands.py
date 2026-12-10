@@ -147,8 +147,8 @@ PARAMS = {
     "erp_doc_id": str, "erp_doc_no": str, "tag_code": str, "sscc": str, "parcel_type_code": str, "reason": str,
     "note": str, "kind": str, "mode": str, "scope": str, "question": str, "entry_method": str,
     # Q4: kľúč ostáva text — tvar kľúča aj hodnoty overí doména (dispatch.tracking_numbers), aby "05" a "5"
-    # neboli potichu ten istý balík
-    "tracking": Annotated[dict[str, Annotated[str, Field(max_length=200)]], Field(max_length=MAX_LIST)],
+    # neboli potichu ten istý balík; S4: aj dĺžku hodnoty (jeden kód invalid_value pre príliš dlhé číslo)
+    "tracking": Annotated[dict[str, str], Field(max_length=MAX_LIST)],
     "hold_on_receipt": str, "erp_code": str, "sku": str, "name": str, "uom": str,
     "code": str, "condition": str, "orig_doc_no": str,
     "weight_kg": QTY, "volume_l": QTY,

@@ -67,7 +67,7 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
                        {"e": erp_system_id, "c": code})
     if item_id is None:
         raise DomainError("not_found", f"Artikel s kódom {code} v sklade nie je — najprv kmeňové dáta artikla")
-    given = sorted({str(b).strip() for b in barcodes or ()})
+    given = sorted({_code_text(b) for b in barcodes or ()})
     wanted = [b for b in given if _barcode_ok(b)]
     if not wanted:
         raise DomainError("bad_payload", "Čiarový kód musí mať 4 až 64 tlačiteľných znakov a nesmie mať tvar nálepky")
@@ -83,6 +83,11 @@ def add_item_barcodes(c, ctx, *, erp_system_id, erp_code, barcodes):
 _TAG_LIKE = re.compile(r"TG[0-9]{10}")            # tvar nálepky (item_barcode_ck2) — kód by sa s ňou plietol
 
 
+def _code_text(b):
+    """S4: None z Pythonu je prázdny (zlý) kód, nie text "None"."""
+    return "" if b is None else str(b).strip()
+
+
 def _barcode_ok(b):
     """Tie isté pravidlá ako CHECK item_barcode (Y5): 4 až 64 tlačiteľných znakov v BMP (SQL Server
     DATALENGTH = 2*LEN), nie tvar nálepky."""
@@ -96,7 +101,7 @@ def set_barcodes(c, item_id, barcodes):
     jeden z poslaných kódov, kódy artikla ostanú bez zmeny (Y5). Vráti vynechané kódy."""
     if isinstance(barcodes, (str, bytes)) or not hasattr(barcodes, "__iter__"):
         raise DomainError("bad_payload", "Čiarové kódy sú zoznam")
-    given = sorted({str(b).strip() for b in barcodes})    # Q5: prázdny text je zlý kód, nie „bez kódov“
+    given = sorted({_code_text(b) for b in barcodes})    # Q5: prázdny text je zlý kód, nie „bez kódov“
     wanted = [b for b in given if _barcode_ok(b)]
     if given and not wanted:              # Y5: zoznam iba zo zlých kódov je chyba zdroja, nie „zmaž všetky“
         return given

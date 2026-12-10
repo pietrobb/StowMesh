@@ -883,10 +883,11 @@ def test_K15_second_not_found_applies_to_new_location(world):
 
 def test_K14_count_shortage_lost_on_race(world, monkeypatch):
     """Inventúra našla 1 ks z 4 (všetky rezervované pre A) — čaká odpis 3 ks. process_replan prečíta rezervácie
-    (A), a kým zamkne požiadavku, A sa zruší a B zarezervuje tie isté 4 ks. Súbeh je prevedený deterministicky:
-    zrušenie A a rezervácia B bežia v iných spojeniach tesne pred zámkom požiadavky (to isté poradie ako dve vlákna).
-    Regresný: B si čakajúci odpis nezarezervuje (dostane 1 ks), process_replan po zámkoch zistí inú množinu
-    rezervácií, zopakuje sa a odpíše 3 ks z voľnej zásoby."""
+    (A), a kým zamkne výdajky, A sa zruší a B zarezervuje tie isté 4 ks. Súbeh je prevedený deterministicky:
+    zrušenie A a rezervácia B bežia v iných spojeniach tesne pred prvým zámkom (to isté poradie ako dve vlákna).
+    Regresný: B si čakajúci odpis nezarezervuje (dostane 1 ks) a 3 ks sa odpíšu z voľnej zásoby — od S1 to spraví už
+    dorezervovanie po storne (spracuje otvorené požiadavky artikla), inak process_replan po zámkoch zistí inú množinu
+    rezervácií a zopakuje sa."""
     w = world
     iid = _item(w, "V5C5")
     L = _loc(w, "V5C5-01", 10)
@@ -900,18 +901,21 @@ def test_K14_count_shortage_lost_on_race(world, monkeypatch):
                 "AND location_id = %(l)s", l=L)[0]
     assert req.writeoff_qty == 3
 
-    orig, between = outbound_mod.lock, {}
+    orig, between = outbound_mod.lock_ids, {}
 
-    def lock(c, table, id_, what):
-        if table == "replan_request" and not between:
+    def lock_ids(c, table, ids):       # S3: požiadavka sa zamyká až po výdajkách — súbeh ide pred prvý zámok
+        if table == "outbound_order" and not between:
+            between["busy"] = True                       # dorezervovanie po storne volá lock_ids tiež
             between["cancel"] = w.do("cancel_order", ctx=w.clerk_ctx, order_id=oa, reason="storno")["status"]
             between["b"] = _order(w, [("1", "V5C5", 4)], release=False)[0]
-        return orig(c, table, id_, what)
-    monkeypatch.setattr(outbound_mod, "lock", lock)
+        return orig(c, table, ids)
+    monkeypatch.setattr(outbound_mod, "lock_ids", lock_ids)
     res = w.do("process_replan", ctx=w.boss_ctx, request_id=req.id)
     monkeypatch.undo()
     assert between["cancel"] == "cancelled"
-    assert (res["status"], Decimal(res["written_off"]), res["lines"]) == ("done", 3, [])
+    assert res["status"] == "done"          # S1: odpis spraví už dorezervovanie po storne, inak process_replan
+    assert Decimal(res.get("written_off", 3)) == 3 and res.get("lines", []) == []
+    assert _q(w, f"SELECT status FROM {S}.replan_request WHERE id = %(r)s", r=req.id)[0].status == "done"
     assert w.stock(L, iid) == (Decimal(1), Decimal(1))
     assert _q(w, f"SELECT qty_allocated FROM {S}.outbound_line WHERE order_id = %(o)s",
               o=between["b"])[0].qty_allocated == 1                 # čakajúci odpis 3 ks si B nezarezervovala

@@ -173,6 +173,44 @@ def _follow_up(db, ctx, follow, result):
     return result
 
 
+def _contesting_replans(db, ctx, wh, items, errors):
+    """S1: otvorené požiadavky na preplánovanie artiklov, ktoré o voľný tovar súperia, sa spracujú pred
+    dorezervovaním bez ohľadu na vek — inak by stály prúd mladých požiadaviek (plánovač berie až staršie ako 2 min)
+    dorezervovanie artikla zastavil. process_replan stav po zámku číta znova, súbeh s krokom, ktorý požiadavku
+    vytvoril, je bezpečný. Nespracovaná ostane otvorená (dorezervovanie artikla počká, 12_replan_stale)."""
+    from .core import CONTESTING_REPLAN, in_list
+    from .outbound import _candidates
+    items = sorted(items)
+    try:
+        rows = []
+        with db.connect() as c:
+            for k in range(0, len(items), 1000):          # SQL Server: najviac 2 100 parametrov v príkaze
+                p = {"w": wh}
+                rows += c.all(f"SELECT r.id, r.item_id FROM {S}.replan_request r WHERE r.warehouse_id = %(w)s "
+                              f"AND r.item_id IN ({in_list('i', items[k:k + 1000], p)}) AND {CONTESTING_REPLAN}", p)
+            # iba artikle s rezervovateľnou zásobou — bez nej dorezervovanie nič nerozdá a požiadavku spracuje
+            # ten, kto ju vytvoril (krok po potvrdení, plánovač); predčasné spracovanie by výdajke dalo manko
+            asked, free = sorted({r.item_id for r in rows}), set()
+            for k in range(0, len(asked), 1000):
+                free |= set(_candidates(c, wh, asked[k:k + 1000]))
+        rids = [r.id for r in rows if r.item_id in free]
+    except Exception as e:  # noqa: BLE001 — výber nezhodí potvrdený krok ani plánovač
+        log.exception("dorezervovanie: výber požiadaviek skladu %s zlyhal", wh)
+        if errors is not None:
+            errors.append({"step": "process_replan", "id": wh, "code": getattr(e, "code", "internal"),
+                           "message": str(e)})
+        return
+    for rid in sorted(rids):
+        try:
+            run(db, ctx, "process_replan", request_id=rid)
+        except Exception as e:  # noqa: BLE001
+            if not isinstance(e, DomainError):
+                log.exception("process_replan %s pred dorezervovaním zlyhal", rid)
+            if errors is not None:
+                errors.append({"step": "process_replan", "id": rid, "code": getattr(e, "code", "internal"),
+                               "message": str(e)})
+
+
 def refill_items(db, ctx, wh, items, errors=None):
     """Dorezervovanie výdajok short pre artikle, každá výdajka vo vlastnej transakcii (U1, U8). Chyba jednej výdajky
     ostatné nezastaví — zapíše sa do logu (a do errors); nedorezervované vezme plánovač (wave_tick)."""
@@ -180,6 +218,8 @@ def refill_items(db, ctx, wh, items, errors=None):
     items = set(items)
     if not items:
         return []
+    if not getattr(db, "defer_replans", False):
+        _contesting_replans(db, ctx, wh, items, errors)
     try:
         with db.connect() as c:
             cands = refill_candidates(c, wh, items)

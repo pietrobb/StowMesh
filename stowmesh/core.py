@@ -599,6 +599,34 @@ def add_replan(c, ctx, r):
     return rid
 
 
+# S1: požiadavka, ktorá o voľný tovar súperí s dorezervovaním (jej rezervácia ešte čaká na náhradu, alebo odpis
+# inventúry); výmena so žiadateľom (reserved_by_other) voľný tovar nepotrebuje. Alias r = replan_request.
+CONTESTING_REPLAN = (f"r.status = 'open' AND r.reason <> 'reserved_by_other' AND (r.allocation_id IS NULL OR EXISTS ("
+                     f"SELECT 1 FROM {S}.allocation ra WHERE ra.id = r.allocation_id AND ra.status = 'open'))")
+
+
+def cancel_replans(c, ctx, alloc_ids, reason):
+    """S3: otvorené požiadavky na preplánovanie rezervácií, ktoré už nie sú otvorené (uvoľnené stornom alebo novou
+    verziou), sa zrušia — inak by blokovali dorezervovanie artikla a kontrolór by hlásil 12_replan_closed_allocation.
+    Volajúci drží zámky rezervácií; požiadavka sa zamyká až po nich (poradie ako v process_replan)."""
+    ids = sorted(set(alloc_ids))
+    if not ids:
+        return []
+    p = {}
+    lst = in_list("a", ids, p)
+    rows = c.column(f"SELECT r.id FROM {S}.replan_request r WHERE r.status = 'open' "
+                    f"AND (r.allocation_id IN ({lst}) OR r.for_allocation_id IN ({lst})) "
+                    f"AND (EXISTS (SELECT 1 FROM {S}.allocation a WHERE a.id = r.allocation_id AND a.status <> 'open') "
+                    f"OR EXISTS (SELECT 1 FROM {S}.allocation a WHERE a.id = r.for_allocation_id AND a.status <> 'open'))",
+                    p)
+    out = []
+    for req in lock_ids(c, "replan_request", rows).values():
+        if req.status == "open":
+            set_status(c, ctx, "replan_request", req.id, "open", "cancelled", reason, extra={"done_at": DBNOW})
+            out.append(req.id)
+    return out
+
+
 def fresh_from(c, life_days=0):
     """SQL výraz pre P1 (FEFO): najskorší dátum spotreby dávky, ktorá ešte smie ísť von = dnes + life_days
     podľa hodín databázy. Dávka s best_before menším je prošlá (pri life_days 0) alebo príliš krátka."""

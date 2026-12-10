@@ -21,13 +21,22 @@ log = logging.getLogger("stowmesh.api")
 def _env_number(name, value, default, kind=float, upper=None, least=0, zero=True):
     """Hodnota parametra, inak premennej prostredia (Y10: aj pri inom spúšťači ASGI než serve), inak default.
     Nekonečno, záporná hodnota, nad upper alebo (Q7) kladná pod least, prípadne 0 pri zero=False = chyba pri štarte,
-    nie tiché zlyhanie neskôr."""
-    if value is None:
-        value = kind(os.environ.get(name, default))
+    nie tiché zlyhanie neskôr. S4: správa menuje zdroj (premenná alebo parameter), slovensky aj pri nečíselnej
+    hodnote; celé číslo smie mať tvar 30.0."""
+    label = name[len("STOWMESH_"):].lower() if value is not None else name
+    raw = os.environ.get(name, default) if value is None else value
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f"{label} = {raw!r}: musí byť číslo") from None
+    if kind is int and math.isfinite(value):
+        if not value.is_integer():
+            raise ValueError(f"{label} = {raw}: musí byť celé číslo")
+        value = int(value)
     if (not math.isfinite(value) or value < 0 or (upper is not None and value > upper)
             or (value == 0 and not zero) or 0 < value < least):
-        allowed = f"{'0 alebo ' if zero and least else ''}{least or 0} až {upper}"
-        raise ValueError(f"{name} = {value}: povolené je {allowed}")
+        allowed = f"{'0 alebo ' if zero and least else ''}{least or 0:.4g} až {upper}"
+        raise ValueError(f"{label} = {raw}: povolené je {allowed}")
     return value
 
 

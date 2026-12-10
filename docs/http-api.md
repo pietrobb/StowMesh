@@ -82,7 +82,8 @@ Commands by area (the generated description has the fields and roles of each):
 
 `ship_order` and `ship_shipment` take optional parcel tracking numbers as `"tracking": {"<parcel_id>": "<number>"}`:
 the key is the parcel id written as a positive whole number (no sign, spaces or leading zeros), the number has
-1–64 printable characters. A parcel of another order is 409, a bad shape 422 (`invalid_value`).
+1–64 printable characters. A parcel of another order is 409, a bad shape 422 (`invalid_value`). A key repeated in
+the JSON object itself (`{"5": "A", "5": "B"}`) is not detected — the JSON parser keeps the last value.
 
 ## 4. Reads
 
@@ -128,7 +129,10 @@ for machines (the app shows its own text by code), the message for people.
 | 404 | `not_found` |
 | 409 | the warehouse state does not allow it: document state, conflict, not enough stock, `step_conflict` … |
 | 413 | `too_large` — the body is over 16 MB; a body over 64 KB also needs a signed-in user or an ERP token (otherwise 401/403) |
-| 422 | invalid input: `invalid_request` (with `fields`; also a body that is not JSON in UTF-8), `bad_qty`, `invalid_value` (refused by a database constraint, a NUL or lone surrogate, JSON nested deeper than 64 levels) … |
+| 422 | invalid input: `invalid_request` (with `fields`; also a body that is not JSON in UTF-8, e.g. UTF-16), `bad_qty`, `invalid_value` (refused by a database constraint, a NUL or lone surrogate, JSON nested deeper than 64 levels) … |
+
+The text of the body (NUL, lone surrogates, nesting depth) is checked before the token: such a body gets 422 even
+without a valid token. The same input gets the same code whether its text is escaped (`\u00e9`) or not.
 | 429 | `pin_locked`, `device_locked` |
 | 503 | `overloaded` — the connection pool is full; retry after `Retry-After` |
 | 500 | `internal` — no details; logged with a stack trace |

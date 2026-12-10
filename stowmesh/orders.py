@@ -2,8 +2,8 @@
 import json
 from decimal import Decimal
 
-from .core import (S, DomainError, emit, in_list, insert, lock, lock_ids, lock_open, lock_stock, new_status, normalize_code,
-                   quantity, set_status, sets, shrink_allocation, change_allocated)
+from .core import (S, DomainError, cancel_replans, emit, in_list, insert, lock, lock_ids, lock_open, lock_stock, new_status,
+                   normalize_code, quantity, set_status, sets, shrink_allocation, change_allocated)
 from .outbound import _allocate_lines, _order_progress, _settle_line, plan_candidates, plan_ids, refill_short
 from .tasks import settle
 
@@ -172,6 +172,7 @@ def release_allocations(c, ctx, allocs, reason):
         c.execute(f"UPDATE {S}.outbound_line SET qty_allocated = qty_allocated - %(q)s WHERE id = %(id)s",
                   {"q": q, "id": line_id})
         settle(c, ctx, line_id, reason)
+    cancel_replans(c, ctx, [a.id for a in allocs], f"Rezervácia uvoľnená ({reason})")
     return freed
 
 
@@ -187,6 +188,7 @@ def _shrink_newest(c, ctx, allocs, q, reason):
         shrink_allocation(c, ctx, a, x, reason)
         change_allocated(c, a.stock_id, -x)
         left -= x
+    cancel_replans(c, ctx, [a.id for a in allocs], f"Rezervácia uvoľnená ({reason})")
     return q - left
 
 
@@ -285,11 +287,13 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
 
     wanted = {lid: qty for lid, _, qty in new}
     touched, changed, removed, added = [], 0, 0, 0
+    freed_items = set()
     for erp_line_id, ln in sorted(old.items(), key=lambda kv: kv[1].id):
         if ln.status == "cancelled":
             continue
         if erp_line_id not in wanted:
-            release_allocations(c, ctx, by_line.get(ln.id, []), reason)
+            if release_allocations(c, ctx, by_line.get(ln.id, []), reason):
+                freed_items.add(ln.item_id)
             set_status(c, ctx, "outbound_line", ln.id, ln.status, "cancelled", reason)
             removed += 1
             continue
@@ -300,6 +304,8 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
         short_cut = min(ln.qty_short, max(excess, Decimal(0)))
         alloc_cut = _shrink_newest(c, ctx, by_line.get(ln.id, []), excess - short_cut, reason) if excess > short_cut \
             else Decimal(0)
+        if alloc_cut > 0:
+            freed_items.add(ln.item_id)
         c.execute(f"UPDATE {S}.outbound_line SET qty_ordered = %(q)s, qty_short = qty_short - %(s)s, "
                   "qty_allocated = qty_allocated - %(a)s WHERE id = %(id)s",
                   {"q": qty, "s": short_cut, "a": alloc_cut, "id": ln.id})
@@ -328,5 +334,7 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
         status = _order_progress(c, ctx, lock(c, "outbound_order", order.id, "Výdajka"))
     else:
         status = "new"
+    # S5: uvoľnený tovar sa ponúkne výdajkám short v poradí priority ako po storne (Q3)
+    refilled = refill_short(c, ctx, order.warehouse_id, sorted(freed_items)) if freed_items else []
     return {"order_id": order.id, "status": status, "erp_version": v, "changed": changed, "added": added,
-            "removed": removed}
+            "removed": removed, "refilled": refilled}

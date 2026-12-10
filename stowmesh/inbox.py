@@ -65,8 +65,8 @@ def accept(db, ctx, *, erp_system_id, doc_kind, action, erp_doc_id, erp_version,
     if len(erp_doc_id) > DOC_ID_MAX or v > VERSION_MAX:     # obálka mimo stĺpca = trvalá chyba údajov, nie 500 (K2)
         raise DomainError("bad_payload", f"erp_doc_id najviac {DOC_ID_MAX} znakov, verzia najviac {VERSION_MAX}")
     problem = bad_text(erp_doc_id) or bad_text(payload)    # M12, U3: NUL a osamotená polovica páru UTF-16
-    if problem:                          # Q6: ten istý kód ako InputGuard a príkazy (s escape aj bez neho)
-        raise DomainError("invalid_value", f"Správa: {problem}")
+    if problem:            # Q6, S4: ten istý kód aj text ako InputGuard a príkazy (s escape aj bez neho)
+        raise DomainError("invalid_value", problem)
     body = _canon(payload or {})
     key = {"e": erp_system_id, "k": doc_kind, "d": erp_doc_id, "v": v}
     try:

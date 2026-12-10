@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from . import route, runs, shipments, waves
 from .db import Row
-from .core import (DBNOW, PICKABLE, S, D, DomainError, Retry, Replan, Signal, add_replan, add_stock, change_allocated,
+from .core import (CONTESTING_REPLAN, DBNOW, PICKABLE, S, D, DomainError, Retry, Replan, Signal, add_replan, add_stock, change_allocated,
                    effective, emit, expired_lot, find_stock, find_tag, fresh_from, in_list, insert, location, lock, lock_ids, lock_stock, move, new_status, one,
                    open_writeoff, parse_tag, quantity, repoint_allocation, set_status, setting, shrink_allocation, signal, take_stock,
                    update)
@@ -285,7 +285,8 @@ def refill_short(c, ctx, wh, item_ids):
 def refill_candidates(c, wh, item_ids):
     """Výdajky short, ktorým chýba niektorý z artiklov (riadok short, alebo open po príchode artikla z ERP), v poradí priorita, termín, vznik: [(order_id, {item_id})].
     Q1: artikel s otvorenou požiadavkou na preplánovanie v sklade čaká — uvoľnená výdajka, ktorej rezervácia
-    stratila krytie, má prednosť pred dorezervovaním neuvoľnených výdajok (dorezervuje ich plánovač po nej)."""
+    stratila krytie, má prednosť pred dorezervovaním neuvoľnených výdajok. S1: iba požiadavka, ktorá o tovar
+    súperí (CONTESTING_REPLAN); refill_items ich pred výberom spracuje bez ohľadu na vek."""
     items = sorted(set(item_ids))
     out = {}
     for k in range(0, len(items), 1000):                 # SQL Server: najviac 2 100 parametrov v príkaze
@@ -295,7 +296,7 @@ def refill_candidates(c, wh, item_ids):
                        f"AND o.status = 'short' AND l.status IN ('open', 'short') "
                        f"AND l.item_id IN ({in_list('i', items[k:k + 1000], p)}) "
                        f"AND NOT EXISTS (SELECT 1 FROM {S}.replan_request r WHERE r.warehouse_id = o.warehouse_id "
-                       f"AND r.item_id = l.item_id AND r.status = 'open')", p):
+                       f"AND r.item_id = l.item_id AND {CONTESTING_REPLAN})", p):
             out.setdefault((-r.priority, r.due_at is None, r.due_at or 0, r.id), set()).add(r.item_id)
     return [(key[3], its) for key, its in sorted(out.items())]
 
@@ -863,14 +864,14 @@ def process_replan(c, ctx, *, request_id):
     else:
         alloc_rows = c.all(f"SELECT id, order_id, outbound_line_id FROM {S}.allocation WHERE id = %(a)s "
                            "AND status = 'open'", {"a": r0.allocation_id})
-    req = lock(c, "replan_request", r0.id, "Požiadavka")
-    if req.status != "open":
-        return {"request_id": req.id, "status": req.status}
     own = [] if r0.allocation_id is None else c.column(      # K9: výdajka rezervácie aj keď už nie je otvorená
         f"SELECT order_id FROM {S}.allocation WHERE id = %(a)s", {"a": r0.allocation_id})
     orders = lock_ids(c, "outbound_order", [x.order_id for x in alloc_rows] + own)
     lines = lock_ids(c, "outbound_line", [x.outbound_line_id for x in alloc_rows])
     allocs = [x for x in lock_ids(c, "allocation", [x.id for x in alloc_rows]).values() if x.status == "open"]
+    req = lock(c, "replan_request", r0.id, "Požiadavka")    # S3: po rezerváciách (storno ju ruší v tomto poradí)
+    if req.status != "open":
+        return {"request_id": req.id, "status": req.status}
     stock_ids = c.column(f"SELECT id FROM {S}.stock WHERE location_id = %(l)s AND item_id = %(i)s",
                          {"l": req.location_id, "i": req.item_id}) if req.reason == "count_shortage" else []
     # expired: čerstvá dávka na tom istom mieste je v poriadku, prošlú vylúči už _candidates
@@ -949,12 +950,12 @@ def _process_swap(c, ctx, r0):
                      f"AND outbound_line_id IN ({in_list('l', [x.outbound_line_id for x in rows], p)}) "
                      f"AND stock_id IN ({in_list('s', [x.stock_id for x in rows], p)}) "
                      f"AND id NOT IN ({in_list('x', ids, p)})", p) if len(rows) == 2 else []
-    req = lock(c, "replan_request", r0.id, "Požiadavka")
-    if req.status != "open":
-        return {"request_id": req.id, "status": req.status}
     orders = lock_ids(c, "outbound_order", [x.order_id for x in rows])
     lock_ids(c, "outbound_line", [x.outbound_line_id for x in rows])
     allocs = lock_ids(c, "allocation", ids + merge)
+    req = lock(c, "replan_request", r0.id, "Požiadavka")    # S3: po rezerváciách (storno ju ruší v tomto poradí)
+    if req.status != "open":
+        return {"request_id": req.id, "status": req.status}
     a, b = allocs.get(ids[0]), allocs.get(ids[1])
     swapped = Decimal(0)
     if a is not None and b is not None and a.status == b.status == "open" and a.stock_id != b.stock_id \

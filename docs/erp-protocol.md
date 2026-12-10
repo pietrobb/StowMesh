@@ -47,6 +47,9 @@ A line is `{"erp_line_id": "…", "item_code": "…", "qty": "12"}` (or a list o
 **Outcomes:** `applied`, `superseded` (an older version than the one already applied), `rejected` (bad data —
 `bad_payload`, `bad_qty`, `not_found` …) or `failed` (a transient error; processed again on the next delivery,
 `POST /v1/inbox/process` retries up to 5 times, then the office deals with it).
+A message whose text cannot be stored at all — a NUL, a lone surrogate or nesting deeper than 64 levels anywhere in
+it — is not stored: the answer is 422 `invalid_value` (the same code the commands use). A too long `erp_doc_id` or
+version is not stored either (422 `bad_payload`).
 
 **Unknown item on a line:** the line is stored as `error` with the ERP code and message; the rest of the document
 goes on. The ERP learns about it at once from `order.ack` (per-line results).

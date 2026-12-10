@@ -86,8 +86,9 @@ Each process: trigger → steps → result → rules.
   someone recounts it. An item that a count merely left uncounted is still allocated; if pickers then do not find
   it, that is a signal (3.10).
 - Missing goods: the line waits for goods with the missing quantity; allocation is repeated when goods arrive or
-  when a cancelled order releases them, in order of priority, due time and age. An item with an open replan request
-  waits for that request first — a released order that lost its allocation comes before orders not yet released.
+  when a cancelled or changed order releases them, in order of priority, due time and age. Open replan requests of
+  the item that compete for free goods are processed first — a released order that lost its allocation comes before
+  orders not yet released. A request of a released allocation is cancelled with it.
 - Every allocation has an age and a holder; cancelling the order in the ERP releases allocations at once.
 - Free quantity is **never copied** to the item or location card.
 
@@ -267,7 +268,7 @@ picked.
 | B7 | **Integrity in the database:** foreign keys, unique keys on real values, CHECK on quantities and states. |
 | B8 | **Derived values are not stored** (free quantity, parcel totals, order summaries), or kept in one place in the same transaction. |
 | B9 | **Outbox:** a message for the ERP is written in the same transaction as the change; a separate process delivers it. The ERP never holds warehouse locks. |
-| B10 | **One lock order:** outbound order → line → (task) → allocation → stock (by id) → parcel. Locations are not locked. A step that would need another order's lock asks for a replan as a separate step instead. |
+| B10 | **One lock order:** outbound order → line → (task) → allocation → stock (by id) → parcel; a replan request only while holding the orders of its allocations. Locations are not locked. A step that would need another order's lock asks for a replan as a separate step instead. |
 | B11 | **Reading never blocks writing** (MVCC); lists read without locks. |
 | B12 | **Bulk operations in batches** (≤ 200 rows per transaction). |
 | B13 | **Time always with time zone and seconds**, never a bare date or text. |

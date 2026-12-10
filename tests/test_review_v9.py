@@ -14,7 +14,7 @@ import pytest
 from stowmesh.core import DomainError
 from stowmesh.dispatch import tracking_numbers
 from stowmesh.invariants import check
-from tests.test_review_v6 import (_backdate, _clean, _item, _loc, _open_allocs, _order, _q, _status, _task,
+from tests.test_review_v6 import (_clean, _item, _loc, _open_allocs, _order, _q, _status, _task,
                                   api)  # noqa: F401 — fixture
 from tests.test_review_v8 import _barcodes, _login_role
 
@@ -24,9 +24,8 @@ S = "stowmesh"
 # ------------------------------------------------------------------ Q1, Q3: preplánovanie a storno pred dorezervovaním
 
 def test_Q1_young_replan_wins_over_refill(world):
-    """Uvoľnená výdajka A čaká na preplánovanie (požiadavka mladšia ako 2 min), storno C uvoľní tovar: ani
-    dorezervovanie po storne, ani plánovač ho nedajú neuvoľnenej S. Keď plánovač požiadavku spracuje, tovar dostane
-    A (predtým S a A skončila s trvalým mankom, kontrolór mlčal)."""
+    """Uvoľnená výdajka A čaká na preplánovanie (požiadavka mladšia ako 2 min), storno C uvoľní tovar: dostane ho
+    A, nie neuvoľnená S (predtým S a A skončila s trvalým mankom, kontrolór mlčal)."""
     w = world
     _item(w, "V9Q1")
     L, M = _loc(w, "V9Q1-01", 10), _loc(w, "V9Q1-02", 20)
@@ -40,16 +39,10 @@ def test_Q1_young_replan_wins_over_refill(world):
     with w.deferred_replans():
         (rid,) = w.do("pick_short", task_id=_task(w, lx), location_id=L)["replans"]
     r = w.do("cancel_order", order_id=oc, reason="storno")
+    # S1 (test_review_v10): dorezervovanie po storne požiadavku spracuje hneď, bez čakania na plánovač
     assert r["refilled"] == [] and _status(w, "outbound_order", os_) == "short"
-    t = w.do("wave_tick", ctx=w.clerk_ctx, warehouse_id=w.wh)
-    assert rid not in t["replans"] and t["refilled"] == [] and not t["errors"]
-    with w.db.connect() as c:
-        assert "12_short_refill_stale" not in check(c)
-    _backdate(w, "replan_request", rid, 3)
-    t = w.do("wave_tick", ctx=w.clerk_ctx, warehouse_id=w.wh)
-    assert rid in t["replans"] and not t["errors"]
+    assert _status(w, "replan_request", rid) == "done"
     assert [x.location_id for x in _open_allocs(w, la)] == [M]
-    assert _status(w, "outbound_order", os_) == "short"
     for oid in (oa, ox, os_):
         w.do("cancel_order", order_id=oid, reason="koniec testu")
     _clean(w)
@@ -171,16 +164,13 @@ def test_Q6_same_answer_for_same_bad_input(world, api):
 
 
 def test_Q6_unreadable_body_is_422(api):
-    """Telo, ktoré nie je UTF-8, alebo extrémne vnorené = 422 invalid_request so slovenskou správou (predtým 400
-    s anglickou)."""
+    """Telo, ktoré nie je UTF-8 = 422 invalid_request so slovenskou správou (predtým 400 s anglickou)."""
     head = {"Authorization": f"Bearer {api.erp}", "Content-Type": "application/json"}
-    bodies = (b'{"doc_kind":"item","action":"upsert","erp_doc_id":"V9Q6\xe9","erp_version":1,"payload":{}}',
-              ('{"doc_kind":"item","action":"upsert","erp_doc_id":"V9Q6","erp_version":1,"payload":%s}'
-               % _deep(20000)).encode())
-    for body in bodies:
-        r = api.client.post("/v1/inbox", content=body, headers=head)
-        assert (r.status_code, r.json()["error"]) == (422, "invalid_request"), r.text[:200]
-        assert "Telo požiadavky" in r.json()["message"]
+    body = b'{"doc_kind":"item","action":"upsert","erp_doc_id":"V9Q6\xe9","erp_version":1,"payload":{}}'
+    r = api.client.post("/v1/inbox", content=body, headers=head)
+    assert (r.status_code, r.json()["error"]) == (422, "invalid_request"), r.text[:200]
+    assert "Telo požiadavky" in r.json()["message"]
+    # S4 (test_review_v10): extrémne vnorené telo = invalid_value ako každé príliš hlboké
 
 
 def test_Q7_environment_bounds(world, monkeypatch):
@@ -234,4 +224,3 @@ def test_Q8_big_body_needs_login(api, monkeypatch):
     r = api.client.post("/v1/commands/upsert_issue_reason", content=body,
                         headers={"Authorization": f"Bearer {office}", "Content-Type": "application/json"})
     assert r.status_code == 422 and seen == ["_body_problem"], r.text[:200]
-    assert errors._BODY_CHECKS.total_tokens == 2

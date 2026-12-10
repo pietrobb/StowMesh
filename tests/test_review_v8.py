@@ -199,9 +199,10 @@ def test_Y4_replan_before_refill(world):
     with w.deferred_replans():
         (rid,) = w.do("pick_short", task_id=_task(w, lx), location_id=L)["replans"]
     _backdate(w, "replan_request", rid, 3)
-    w.do("cancel_order", order_id=oc, reason="storno")
+    w.do("cancel_order", order_id=oc, reason="storno")      # S1: dorezervovanie po storne požiadavku spracuje samo
+    assert _status(w, "replan_request", rid) == "done"
     r = w.do("wave_tick", ctx=w.clerk_ctx, warehouse_id=w.wh)
-    assert rid in r["replans"] and not r["errors"]
+    assert not r["errors"]
     assert [x.location_id for x in _open_allocs(w, la)] == [M]
     assert _status(w, "outbound_order", os_) == "short" and r["refilled"] == []
     for oid in (oa, ox, os_):

@@ -11,6 +11,7 @@ import re
 
 import anyio
 import anyio.to_thread
+from anyio.lowlevel import RunVar
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -48,8 +49,18 @@ MAX_BODY = 16 * 1024 * 1024        # M22: telo požiadavky najviac 16 MB (najvä
 OPEN_BODY = 64 * 1024              # U17: väčšie telo sa číta až po overení tokenu (inak zahltenie bez prihlásenia)
 MAX_QUERY_PARAMS = 200
 # \u0000 a \uD800–\uDFFF v JSON aj surové bajty polovice páru (CESU-8; json.loads ich prepustí cez surrogatepass) —
-# Y13: obe podoby dostanú ten istý kód invalid_value
-_ESCAPE = re.compile(rb"\\u(?:0000|[dD][89a-fA-F][0-9a-fA-F]{2})|\xed[\xa0-\xbf]")
+# Y13: obe podoby dostanú ten istý kód invalid_value. S6: dva výrazy bez alternatívy — každý použije rýchle
+# hľadanie podľa prvého bajtu (s alternatívou prechádzal celé telo znak po znaku v slučke udalostí)
+_ESCAPE = re.compile(rb"\\u(?:0000|[dD][89a-fA-F][0-9a-fA-F]{2})")
+_CESU = re.compile(rb"\xed[\xa0-\xbf]")
+UNREADABLE = f"Telo požiadavky sa nedá prečítať: musí byť JSON v UTF-8 vnorený najviac {MAX_DEPTH} úrovní"
+
+
+def _needs_check(body):
+    """Telo, ktorého text treba overiť mimo slučky: escape NUL alebo polovice páru, surová polovica páru, alebo
+    (S4) viac zátvoriek ako dovolená hĺbka — hlboké telo tak dostane invalid_value s escape aj bez neho."""
+    return ((b"\\u" in body and _ESCAPE.search(body) is not None) or (b"\xed" in body and _CESU.search(body) is not None)
+            or body.count(b"{") + body.count(b"[") > MAX_DEPTH + 1)
 
 
 class InputGuard:
@@ -95,11 +106,10 @@ class InputGuard:
             if not m.get("more_body"):
                 break
         body = b"".join(m.get("body", b"") for m in messages if m["type"] == "http.request")
-        if b"\x00" in body:
-            return await self._reject(scope, receive, send, 422, "invalid_value", "Požiadavka obsahuje znak NUL")
-        # U3: \u0000 alebo \uD800–\uDFFF v JSON — overí sa text. Q8: rýchla predkontrola (regulárny výraz
-        # s alternatívou \xed nepoužije rýchle hľadanie)
-        if (b"\\u" in body or b"\xed" in body) and _ESCAPE.search(body):
+        if b"\x00" in body:          # S4: surový NUL v JSON nie je (napr. UTF-16) — ako každé nečitateľné telo
+            return await self._reject(scope, receive, send, 422, "invalid_request", UNREADABLE)
+        # U3: \u0000 alebo \uD800–\uDFFF v JSON — overí sa text; S4: aj hĺbka
+        if _needs_check(body):
             problem = await _off_loop(_body_problem, body)    # Y7: veľké telo neblokuje slučku udalostí
             if problem:
                 return await self._reject(scope, receive, send, 422, "invalid_value", problem)
@@ -113,11 +123,23 @@ class InputGuard:
         await JSONResponse(_body(code, message), status_code=status, headers=headers)(scope, receive, send)
 
 
-_BODY_CHECKS = anyio.CapacityLimiter(2)   # Q8: kontrola tela nezaberie vlákna synchrónnym koncovým bodom
+# Q8: kontrola tela nezaberie vlákna synchrónnym koncovým bodom. S2: limiter pre každú slučku udalostí — spoločný
+# limiter by čakajúcich z inej slučky nezobudil a zasekol sa natrvalo (testy s viacerými klientmi, vnorený server)
+_BODY_CHECKS = RunVar("stowmesh_body_checks")
+BODY_CHECK_THREADS = 2
+
+
+def _body_limiter():
+    try:
+        return _BODY_CHECKS.get()
+    except LookupError:
+        limiter = anyio.CapacityLimiter(BODY_CHECK_THREADS)
+        _BODY_CHECKS.set(limiter)
+        return limiter
 
 
 async def _off_loop(fn, *args):
-    return await anyio.to_thread.run_sync(fn, *args, limiter=_BODY_CHECKS)
+    return await anyio.to_thread.run_sync(fn, *args, limiter=_body_limiter())
 
 
 def _body_problem(body):
@@ -191,8 +213,7 @@ def install(app: FastAPI):
             return JSONResponse(_body("not_found", "Neznáma cesta"), status_code=404)
         if e.status_code == 400:   # Q6: telo sa nedá rozparsovať (nie UTF-8, extrémne vnorenie) = chybné zadanie
             log.info("nečitateľné telo %s %s: %s", request.method, request.url.path, e.detail)
-            return JSONResponse(_body("invalid_request", "Telo požiadavky sa nedá prečítať: musí byť JSON v UTF-8 "
-                                                         f"vnorený najviac {MAX_DEPTH} úrovní"), status_code=422)
+            return JSONResponse(_body("invalid_request", UNREADABLE), status_code=422)
         return JSONResponse(_body("invalid_request", str(e.detail)), status_code=e.status_code,
                             headers=getattr(e, "headers", None))
 
