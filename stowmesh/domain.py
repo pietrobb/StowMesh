@@ -206,7 +206,9 @@ def _contesting_replans(db, ctx, wh, items, errors):
         except Exception as e:  # noqa: BLE001
             if not isinstance(e, DomainError):
                 log.exception("process_replan %s pred dorezervovaním zlyhal", rid)
-            if errors is not None:
+            # T6: v plánovači tú istú požiadavku skúsil už prechod požiadaviek — chyba sa hlási raz
+            if errors is not None and not any(x.get("step") == "process_replan" and x.get("id") == rid
+                                              for x in errors):
                 errors.append({"step": "process_replan", "id": rid, "code": getattr(e, "code", "internal"),
                                "message": str(e)})
 

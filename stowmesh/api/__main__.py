@@ -25,10 +25,12 @@ from . import auth
 
 
 def database():
+    from .app import _env_number
     e = os.environ
+    pool = _env_number("STOWMESH_POOL_SIZE", None, 20, kind=int, upper=1000, least=1, zero=False)   # T5
     return Database(e["STOWMESH_DB_DIALECT"], host=e["STOWMESH_DB_HOST"], port=e["STOWMESH_DB_PORT"],
                     user=e["STOWMESH_DB_USER"], password=e["STOWMESH_DB_PASSWORD"], dbname=e["STOWMESH_DB_NAME"],
-                    pool_size=int(e.get("STOWMESH_POOL_SIZE", 20)))
+                    pool_size=pool)
 
 
 def main():

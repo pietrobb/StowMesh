@@ -57,10 +57,44 @@ UNREADABLE = f"Telo požiadavky sa nedá prečítať: musí byť JSON v UTF-8 vn
 
 
 def _needs_check(body):
-    """Telo, ktorého text treba overiť mimo slučky: escape NUL alebo polovice páru, surová polovica páru, alebo
-    (S4) viac zátvoriek ako dovolená hĺbka — hlboké telo tak dostane invalid_value s escape aj bez neho."""
-    return ((b"\\u" in body and _ESCAPE.search(body) is not None) or (b"\xed" in body and _CESU.search(body) is not None)
-            or body.count(b"{") + body.count(b"[") > MAX_DEPTH + 1)
+    """Čo treba v tele overiť: (text, hĺbka). Text = escape NUL alebo polovice páru, surová polovica páru; hĺbka (S4)
+    = viac zátvoriek ako dovolená hĺbka — hlboké telo tak dostane invalid_value s escape aj bez neho."""
+    text = (b"\\u" in body and _ESCAPE.search(body) is not None) or (b"\xed" in body and _CESU.search(body) is not None)
+    return text, body.count(b"{") + body.count(b"[") > MAX_DEPTH + 1
+
+
+# T1: presný test hĺbky v C. Zátvorky mimo reťazcov vnorené najviac MAX_DEPTH + 1 úrovní (ako _body_problem počíta od
+# koreňa). Druh zátvorky sa nekontroluje: nespárované telo nie je JSON a koncový bod ho odmietne rovnako.
+_STRUCTURE_ONLY = bytes(b for b in range(256) if b not in b'{}[]"')
+_nested = b""
+for _ in range(MAX_DEPTH + 1):
+    _nested = rb"(?:[\[{]" + _nested + rb"[\]}])*+"
+_SHALLOW = re.compile(_nested)
+INLINE_CHECK = 1024 * 1024           # T1: väčšie telo (iba s prihlásením) sa meria mimo slučky udalostí
+
+
+def _depth_ok(body):
+    """True = telo nie je vnorené hlbšie, než dovoľuje _body_problem (pre platný JSON presne; pre neplatný na tom
+    nezáleží — json.loads ho odmietne). Bez parsovania: escape \\\\ a \\" preč, nechať iba zátvorky a úvodzovky,
+    vyhodiť obsah reťazcov, potom jeden posesívny regulárny výraz. Dve susedné úvodzovky sú prázdny reťazec alebo
+    dva reťazce bez zátvorky medzi nimi — ich vyhodenie štruktúru nezmení a split je potom lacný."""
+    t = body.replace(b"\\\\", b"").replace(b'\\"', b"").translate(None, _STRUCTURE_ONLY).replace(b'""', b"")
+    if b'"' in t:
+        parts = t.split(b'"')
+        if len(parts) % 2 == 0:
+            return False
+        t = b"".join(parts[::2])
+    return _SHALLOW.fullmatch(t) is not None
+
+
+def _json_body(scope):
+    """T6: telo sa kontroluje iba vtedy, keď ho FastAPI číta ako JSON — bez Content-Type, application/json alebo
+    application/*+json (inak ho koncový bod odmietne sám, rovnako pri plytkom aj hlbokom tele)."""
+    head = next((v for k, v in scope.get("headers") or () if k == b"content-type"), None)   # prvá ako Starlette
+    if not head:
+        return True
+    kind = head.split(b";", 1)[0].strip().lower()
+    return kind == b"application/json" or (kind.startswith(b"application/") and kind.endswith(b"+json"))
 
 
 class InputGuard:
@@ -108,9 +142,10 @@ class InputGuard:
         body = b"".join(m.get("body", b"") for m in messages if m["type"] == "http.request")
         if b"\x00" in body:          # S4: surový NUL v JSON nie je (napr. UTF-16) — ako každé nečitateľné telo
             return await self._reject(scope, receive, send, 422, "invalid_request", UNREADABLE)
-        # U3: \u0000 alebo \uD800–\uDFFF v JSON — overí sa text; S4: aj hĺbka
-        if _needs_check(body):
-            problem = await _off_loop(_body_problem, body)    # Y7: veľké telo neblokuje slučku udalostí
+        # U3: \u0000 alebo \uD800–\uDFFF v JSON — overí sa text; S4: aj hĺbka (T1: najprv lacno v C)
+        text, deep = _needs_check(body) if _json_body(scope) else (False, False)
+        if text or (deep and (len(body) > INLINE_CHECK or not _depth_ok(body))):
+            problem = await _off_loop(_body_problem, body, text)    # Y7: veľké telo neblokuje slučku udalostí
             if problem:
                 return await self._reject(scope, receive, send, 422, "invalid_value", problem)
 
@@ -142,15 +177,22 @@ async def _off_loop(fn, *args):
     return await anyio.to_thread.run_sync(fn, *args, limiter=_body_limiter())
 
 
-def _body_problem(body):
+def _body_problem(body, text=True):
     """Chyba textu v tele. Q6: hĺbka sa počíta od koreňa tela — o úroveň voľnejšie ako doména a inbox, ktoré ju
-    počítajú od argumentov príkazu a od payload (rovnaký vstup = rovnaká odpoveď s escape aj bez neho)."""
+    počítajú od argumentov príkazu a od payload (rovnaký vstup = rovnaká odpoveď s escape aj bez neho).
+    T1: bez podozrivého textu môže byť chybou iba hĺbka — tá sa zmeria v C a pomalý prechod bad_text sa vynechá.
+    Hĺbka sa meria na texte tela, takže sa počíta aj hodnota zdvojeného kľúča, ktorú json.loads zahodí."""
+    deep = f"Údaje sú vnorené hlbšie ako {MAX_DEPTH} úrovní"
+    shallow = _depth_ok(body)
+    if not text and shallow:
+        return None
     try:
-        return bad_text(json.loads(body), MAX_DEPTH + 1)
+        data = json.loads(body)
     except ValueError:                                 # nie je JSON: odpovie koncový bod
         return None
     except RecursionError:
-        return f"Údaje sú vnorené hlbšie ako {MAX_DEPTH} úrovní"
+        return deep
+    return (bad_text(data, MAX_DEPTH + 1) or (None if shallow else deep)) if text else deep
 
 
 def _token_ok(scope):

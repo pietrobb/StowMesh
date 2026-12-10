@@ -194,8 +194,8 @@ def test_allocate_locks_only_needed_stock(world, monkeypatch):
     assert w.do("allocate", order_id=o1["order_id"])["status"] == "allocated"
     assert len(locked[-1]) == 1                                         # z troch voľných riadkov zamknutý jeden
 
-    def stale(c, wh, items, exclude_eff=()):                            # 1. čítanie ukáže zobratú zásobu ako voľnú
-        res = real_cand(c, wh, items, exclude_eff)
+    def stale(c, wh, items, exclude_eff=(), extra_free=None):          # 1. čítanie ukáže zobratú zásobu ako voľnú
+        res = real_cand(c, wh, items, exclude_eff, extra_free)
         if not calls:
             res[w.x] = [(taken, Decimal(1000))] + res[w.x]
         calls.append(1)

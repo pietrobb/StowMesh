@@ -136,17 +136,17 @@ def test_U8_single_transaction_refill_locks_orders_first(world, monkeypatch):
     _boom_for(monkeypatch, {o1, o2})                            # príjem bez dorezervovania
     w.received_stock("V7V8", 2, to=L)
     monkeypatch.undo()
-    seen, real_lock, real_alloc = [], ob.lock_ids, ob.allocate
+    seen, real_lock, real_alloc = [], ob.lock_ids, ob._allocate_order
 
     def lock_ids(c, table, ids):
         seen.append(("lock", table, sorted(ids)))
         return real_lock(c, table, ids)
 
-    def allocate(c, ctx, *, order_id):
-        seen.append(("allocate", order_id))
-        return real_alloc(c, ctx, order_id=order_id)
+    def allocate(c, ctx, order, item_ids=None):
+        seen.append(("allocate", order.id))
+        return real_alloc(c, ctx, order, item_ids)
     monkeypatch.setattr(ob, "lock_ids", lock_ids)
-    monkeypatch.setattr(ob, "allocate", allocate)
+    monkeypatch.setattr(ob, "_allocate_order", allocate)
     with w.db.begin() as c:
         c.allowed = dom._allowed(w.db, c)
         res = ob.refill(c, w.boss_ctx, warehouse_id=w.wh, item_ids=[iid])

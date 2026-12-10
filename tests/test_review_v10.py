@@ -237,10 +237,10 @@ def test_S6_body_scan_without_alternation():
     """Predkontrola: escapovaná diakritika ani kórejčina kontrolu mimo slučky nespustia; NUL, polovica páru
     (escape aj surová) a hlboké telo áno."""
     from stowmesh.api.errors import _needs_check
-    assert not _needs_check(b'{"a": "K\\u00e9d", "b": [1, 2]}')
-    assert not _needs_check('{"a": "한국어"}'.encode())
+    assert not any(_needs_check(b'{"a": "K\\u00e9d", "b": [1, 2]}'))
+    assert not any(_needs_check('{"a": "한국어"}'.encode()))
     for bad in (b'{"a": "\\u0000"}', b'{"a": "\\ud83d"}', b'{"a": "\xed\xa0\xbd"}', _deep(70).encode()):
-        assert _needs_check(bad), bad
+        assert any(_needs_check(bad)), bad
 
 
 # ------------------------------------------------------------------ drobnosti

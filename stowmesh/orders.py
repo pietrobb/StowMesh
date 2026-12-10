@@ -157,9 +157,10 @@ def create_outbound_order(c, ctx, *, warehouse_id, erp_system_id, erp_doc_id, er
 
 # ------------------------------------------------------------------ nová verzia výdajky
 
-def release_allocations(c, ctx, allocs, reason):
+def release_allocations(c, ctx, allocs, reason, cancel=True):
     """Zruší otvorený zvyšok rezervácií (zamknutých volajúcim spolu s ich zásobou a riadkami); úlohy bez
-    otvorenej rezervácie sa uzavrú. Vráti {line_id: uvoľnené}."""
+    otvorenej rezervácie sa uzavrú. Vráti {line_id: uvoľnené}. cancel=False: požiadavky na preplánovanie zruší
+    volajúci naraz pre všetky riadky (T4)."""
     freed = {}
     for a in sorted(allocs, key=lambda x: x.id):
         rest = a.qty - a.picked_qty - a.short_qty
@@ -172,24 +173,61 @@ def release_allocations(c, ctx, allocs, reason):
         c.execute(f"UPDATE {S}.outbound_line SET qty_allocated = qty_allocated - %(q)s WHERE id = %(id)s",
                   {"q": q, "id": line_id})
         settle(c, ctx, line_id, reason)
-    cancel_replans(c, ctx, [a.id for a in allocs], f"Rezervácia uvoľnená ({reason})")
+    if cancel:
+        cancel_replans(c, ctx, [a.id for a in allocs], f"Rezervácia uvoľnená ({reason})")
     return freed
 
 
-def _shrink_newest(c, ctx, allocs, q, reason):
-    """Zmenší otvorené rezervácie riadka o q, od najnovšej (staršie FIFO rezervácie ostanú)."""
-    left = q
+def _newest_cuts(allocs, q):
+    """Koľko zo ktorej otvorenej rezervácie riadka ubrať, aby sa uvoľnilo q, od najnovšej: [(rezervácia, množstvo)]."""
+    out, left = [], q
     for a in sorted(allocs, key=lambda x: -x.id):
         if left <= 0:
             break
         x = min(a.qty - a.picked_qty - a.short_qty, left)
-        if x <= 0:
-            continue
+        if x > 0:
+            out.append((a, x))
+            left -= x
+    return out
+
+
+def _shrink_newest(c, ctx, allocs, q, reason):
+    """Zmenší otvorené rezervácie riadka o q, od najnovšej (staršie FIFO rezervácie ostanú). Požiadavky na
+    preplánovanie zruší volajúci (T4)."""
+    cut = Decimal(0)
+    for a, x in _newest_cuts(allocs, q):
         shrink_allocation(c, ctx, a, x, reason)
         change_allocated(c, a.stock_id, -x)
-        left -= x
-    cancel_replans(c, ctx, [a.id for a in allocs], f"Rezervácia uvoľnená ({reason})")
-    return q - left
+        cut += x
+    return cut
+
+
+def _line_cuts(ln, qty):
+    """Zmenené množstvo riadka: (o koľko ubrať nedodané, o koľko rezervácie) — zníženie uvoľní najprv nedodané."""
+    excess = ln.qty_allocated + ln.qty_picked + ln.qty_short - qty
+    short_cut = min(ln.qty_short, max(excess, Decimal(0)))
+    return short_cut, max(excess - short_cut, Decimal(0))
+
+
+def _version_frees(old, wanted, by_line):
+    """T2: zásoba, ktorú nová verzia uvoľní {stock_id: množstvo} — rovnaký výpočet ako zrušenie riadka
+    (release_allocations) a zníženie (_shrink_newest). Plán rezervácie s ňou počíta ako s voľnou, takže nový alebo
+    zvýšený riadok dostane tovar, ktorý výdajka práve pustila (uvoľnená výdajka by inak ostala natrvalo short)."""
+    out = {}
+    for erp_line_id, ln in old.items():
+        if ln.status == "cancelled":
+            continue
+        allocs = by_line.get(ln.id, [])
+        if erp_line_id not in wanted:
+            cuts = [(a, a.qty - a.picked_qty - a.short_qty) for a in allocs]
+        elif wanted[erp_line_id] != ln.qty_ordered:
+            cuts = _newest_cuts(allocs, _line_cuts(ln, wanted[erp_line_id])[1])
+        else:
+            continue
+        for a, x in cuts:
+            if x > 0:
+                out[a.stock_id] = out.get(a.stock_id, Decimal(0)) + x
+    return out
 
 
 def _version_problems(order, old, new):
@@ -277,22 +315,23 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
     p = {}
     alloc_rows = lock_open(c, "allocation", f"outbound_line_id IN ({in_list('l', [ln.id for ln in live.values()], p)})",
                            p) if live else []                       # K10: výmena nálepiek medzitým
-    plan = plan_candidates(c, order.warehouse_id, _version_need(c, order, old, new), order_id=order.id) \
-        if order.status != "new" \
-        else None
-    lock_stock(c, [a.stock_id for a in alloc_rows] + (plan_ids(plan) if plan else []))
     by_line = {}
     for a in alloc_rows:
         by_line.setdefault(a.outbound_line_id, []).append(a)
-
     wanted = {lid: qty for lid, _, qty in new}
+    plan = plan_candidates(c, order.warehouse_id, _version_need(c, order, old, new), order_id=order.id,
+                           extra_free=_version_frees(old, wanted, by_line)) \
+        if order.status != "new" \
+        else None
+    lock_stock(c, [a.stock_id for a in alloc_rows] + (plan_ids(plan) if plan else []))
+
     touched, changed, removed, added = [], 0, 0, 0
     freed_items = set()
     for erp_line_id, ln in sorted(old.items(), key=lambda kv: kv[1].id):
         if ln.status == "cancelled":
             continue
         if erp_line_id not in wanted:
-            if release_allocations(c, ctx, by_line.get(ln.id, []), reason):
+            if release_allocations(c, ctx, by_line.get(ln.id, []), reason, cancel=False):
                 freed_items.add(ln.item_id)
             set_status(c, ctx, "outbound_line", ln.id, ln.status, "cancelled", reason)
             removed += 1
@@ -300,10 +339,8 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
         qty = wanted[erp_line_id]
         if qty == ln.qty_ordered:
             continue
-        excess = ln.qty_allocated + ln.qty_picked + ln.qty_short - qty
-        short_cut = min(ln.qty_short, max(excess, Decimal(0)))
-        alloc_cut = _shrink_newest(c, ctx, by_line.get(ln.id, []), excess - short_cut, reason) if excess > short_cut \
-            else Decimal(0)
+        short_cut, cut = _line_cuts(ln, qty)
+        alloc_cut = _shrink_newest(c, ctx, by_line.get(ln.id, []), cut, reason) if cut > 0 else Decimal(0)
         if alloc_cut > 0:
             freed_items.add(ln.item_id)
         c.execute(f"UPDATE {S}.outbound_line SET qty_ordered = %(q)s, qty_short = qty_short - %(s)s, "
@@ -312,6 +349,8 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
         changed += 1
         if ln.status != "error":
             touched.append(ln.id)
+    # T4: požiadavky uvoľnených rezervácií naraz, zámky v poradí id (po riadkoch sa dve verzie zamykali krížom)
+    cancel_replans(c, ctx, [a.id for a in alloc_rows], f"Rezervácia uvoľnená ({reason})")
     no = max((ln.line_no for ln in old.values()), default=0)
     for erp_line_id, code, qty in new:
         if erp_line_id in old:

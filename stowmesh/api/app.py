@@ -6,7 +6,9 @@ Popis API: /docs (skúšanie požiadaviek) a /openapi.json — iba s docs=True (
 """
 import logging
 import math
+import numbers
 import os
+import re
 import time
 from contextlib import asynccontextmanager
 
@@ -16,19 +18,23 @@ from ..scheduler import Scheduler
 from . import auth, commands, documents, erp, errors, history, loans, reads, waves, work
 
 log = logging.getLogger("stowmesh.api")
+_PLAIN = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 
 
 def _env_number(name, value, default, kind=float, upper=None, least=0, zero=True):
     """Hodnota parametra, inak premennej prostredia (Y10: aj pri inom spúšťači ASGI než serve), inak default.
     Nekonečno, záporná hodnota, nad upper alebo (Q7) kladná pod least, prípadne 0 pri zero=False = chyba pri štarte,
     nie tiché zlyhanie neskôr. S4: správa menuje zdroj (premenná alebo parameter), slovensky aj pri nečíselnej
-    hodnote; celé číslo smie mať tvar 30.0."""
+    hodnote; celé číslo smie mať tvar 30.0. T5: text iba ASCII číslice s nepovinnou desatinnou časťou (nie 1e3,
+    1_000, medzery, znamienko ani iné číslice — 1e-400 by sa potichu zmenil na 0), parameter iba číslo (nie bool)."""
     label = name[len("STOWMESH_"):].lower() if value is not None else name
     raw = os.environ.get(name, default) if value is None else value
+    if isinstance(raw, bool) or not (isinstance(raw, numbers.Real) or (isinstance(raw, str) and _PLAIN.fullmatch(raw))):
+        raise ValueError(f"{label} = {raw!r}: musí byť číslo (napr. 30 alebo 0.5)")
     try:
         value = float(raw)
-    except (TypeError, ValueError):
-        raise ValueError(f"{label} = {raw!r}: musí byť číslo") from None
+    except OverflowError:
+        raise ValueError(f"{label} = {raw}: číslo je príliš veľké") from None
     if kind is int and math.isfinite(value):
         if not value.is_integer():
             raise ValueError(f"{label} = {raw}: musí byť celé číslo")

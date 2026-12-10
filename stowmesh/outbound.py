@@ -22,14 +22,17 @@ LIVE_LINE = ("open", "allocated", "short")
 
 # ------------------------------------------------------------------ rezervácia
 
-def _candidates(c, wh, items, exclude_eff=()):
+def _candidates(c, wh, items, exclude_eff=(), extra_free=None):
     """Voľná zásoba na rezerváciu: lokácia (aj nálepka cez rodiča) z ktorej sa vychystáva, bez blokovania,
     dávka potvrdená ERP (Z35), lokácia bez otvoreného „Nenašiel som“ (Z22). FEFO (P1): najprv dávka, ktorá skôr
     expiruje (dávky bez dátumu spotreby na koniec), prošlá alebo kratšia ako pick_min_life_days sa vynechá; potom FIFO.
-    st.qty > 0 zapne čiastočný index stock_item — bez neho PostgreSQL prechádzal všetky lokácie skladu."""
+    st.qty > 0 zapne čiastočný index stock_item — bez neho PostgreSQL prechádzal všetky lokácie skladu.
+    extra_free {stock_id: množstvo}: rezervácie, ktoré volajúci v tej istej transakcii ešte uvoľní (T2)."""
     if not items:
         return {}
     p = {"wh": wh}
+    extra = {sid: q for sid, q in (extra_free or {}).items() if q > 0}
+    own = f"OR st.id IN ({in_list('e', sorted(extra), p)})" if extra else ""
     excl = f"AND le.effective_id NOT IN ({in_list('x', sorted(exclude_eff), p)})" if exclude_eff else ""
     fresh = fresh_from(c, setting(c, wh, "pick_min_life_days"))
     rows = c.all(f"""
@@ -38,13 +41,15 @@ SELECT st.id, st.item_id, st.qty - st.allocated_qty AS free, lt.fifo_date, st.lo
   JOIN {S}.lot lt ON lt.id = st.lot_id
   JOIN {S}.location_effective le ON le.id = st.location_id
  WHERE st.item_id IN ({in_list('i', items, p)}) AND st.warehouse_id = %(wh)s AND st.hold_code IS NULL
-   AND st.qty > 0 AND st.qty > st.allocated_qty AND le.effective_kind IN ('storage', 'pick') AND le.is_active = 1
+   AND st.qty > 0 AND (st.qty > st.allocated_qty {own}) AND le.effective_kind IN ('storage', 'pick') AND le.is_active = 1
    AND (lt.receipt_part_id IS NULL OR lt.erp_confirmed_at IS NOT NULL)
    AND (lt.best_before IS NULL OR lt.best_before >= {fresh})
    AND NOT EXISTS (SELECT 1 FROM {S}.stock_check sc WHERE sc.location_id = le.effective_id
                      AND sc.item_id = st.item_id AND sc.status = 'open' AND sc.reason = 'not_found')
    {excl}
  ORDER BY CASE WHEN lt.best_before IS NULL THEN 1 ELSE 0 END, lt.best_before, lt.fifo_date, le.walk_seq, st.id""", p)
+    if extra:
+        rows = [Row({**r, "free": r.free + extra.get(r.id, 0)}) for r in rows]
     free = _free_after_writeoff(c, rows)
     out = {}
     for r in rows:
@@ -117,12 +122,12 @@ def _near_first(c, wh, cand_free, item_need, order_id):
     return {i: out[i] for i in sorted(out)}
 
 
-def plan_candidates(c, wh, item_need, exclude_eff=(), order_id=None):
+def plan_candidates(c, wh, item_need, exclude_eff=(), order_id=None, extra_free=None):
     """Kandidáti zásoby (bez zámku) v poradí FIFO (alebo podľa vzdialenosti k zastávkam výdajky order_id, ak to
     sklad nastavil) — iba toľko riadkov, koľko podľa prečítaného stavu pokryje potrebu {item_id: qty}.
     Vráti (cand {item_id: [stock_id]}, rest = artikle, pri ktorých ďalšie kandidáty ostali, plánovaná potreba);
-    väčšia skutočná potreba pri rezervácii = Retry."""
-    cand_free = _candidates(c, wh, sorted(i for i, q in item_need.items() if q > 0), exclude_eff)
+    väčšia skutočná potreba pri rezervácii = Retry. extra_free: pozri _candidates."""
+    cand_free = _candidates(c, wh, sorted(i for i, q in item_need.items() if q > 0), exclude_eff, extra_free)
     if cand_free and setting(c, wh, "pick_alloc") == "distance":
         cand_free = _near_first(c, wh, cand_free, item_need, order_id)
     cand, rest = {}, set()
@@ -254,9 +259,17 @@ def allocate(c, ctx, *, order_id):
     order = lock(c, "outbound_order", order_id, "Výdajka")
     if order.status not in ("new", "short", "allocated"):
         raise DomainError("bad_state", f"Výdajka {order.erp_doc_no} je {order.status}")
+    return _allocate_order(c, ctx, order)
+
+
+def _allocate_order(c, ctx, order, item_ids=None):
+    """allocate zamknutej výdajky; item_ids = iba riadky týchto artiklov (T3: dorezervovanie neberie artikle,
+    o ktoré súperí požiadavka na preplánovanie — tie kontroluje iba pre artikle, ktoré dorezervúva)."""
     lines = list(lock_ids(c, "outbound_line", c.column(
         f"SELECT id FROM {S}.outbound_line WHERE order_id = %(o)s AND status IN ('open', 'short', 'allocated')",
         {"o": order.id})).values())
+    if item_ids is not None:
+        lines = [ln for ln in lines if ln.item_id in item_ids]
     res = _allocate_lines(c, ctx, order, lines)
     result = []
     for ln in lines:
@@ -305,11 +318,12 @@ def refill_order(c, ctx, *, order_id, item_ids):
     """Dorezervovanie jednej výdajky short (U1: vlastná transakcia; U8: zámok výdajky pred zásobou).
     Vráti refilled (výdajka, ak niečo dostala) a exhausted = artikle, ktorým ani potom niečo chýba — ďalšie
     výdajky ich už nehľadajú."""
-    if lock(c, "outbound_order", order_id, "Výdajka").status != "short":
+    order = lock(c, "outbound_order", order_id, "Výdajka")
+    if order.status != "short":
         return {"refilled": None, "exhausted": []}   # medzitým ju zrušili alebo rezervovali
-    res = allocate(c, ctx, order_id=order_id)
-    by_line = {r["line_id"]: r for r in res["lines"]}
     items = set(item_ids)
+    res = _allocate_order(c, ctx, order, items)
+    by_line = {r["line_id"]: r for r in res["lines"]}
     exhausted = {ln.item_id for ln in c.all(f"SELECT id, item_id FROM {S}.outbound_line WHERE order_id = %(o)s",
                                             {"o": order_id})
                  if ln.item_id in items and by_line.get(ln.id, {}).get("missing", 0) > 0}

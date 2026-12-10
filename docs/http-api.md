@@ -130,11 +130,14 @@ for machines (the app shows its own text by code), the message for people.
 | 409 | the warehouse state does not allow it: document state, conflict, not enough stock, `step_conflict` … |
 | 413 | `too_large` — the body is over 16 MB; a body over 64 KB also needs a signed-in user or an ERP token (otherwise 401/403) |
 | 422 | invalid input: `invalid_request` (with `fields`; also a body that is not JSON in UTF-8, e.g. UTF-16), `bad_qty`, `invalid_value` (refused by a database constraint, a NUL or lone surrogate, JSON nested deeper than 64 levels) … |
-
-The text of the body (NUL, lone surrogates, nesting depth) is checked before the token: such a body gets 422 even
-without a valid token. The same input gets the same code whether its text is escaped (`\u00e9`) or not.
 | 429 | `pin_locked`, `device_locked` |
 | 503 | `overloaded` — the connection pool is full; retry after `Retry-After` |
 | 500 | `internal` — no details; logged with a stack trace |
+
+The text of a JSON body (NUL, lone surrogates, nesting depth) is checked before the token when the body is at most
+64 KB: such a body gets 422 even without a valid token. A larger body is read only after the token is checked, so
+without a valid token it gets 401 (or 403 for a device token without a signed-in user). The same input gets the
+same code whether its text is escaped (`\u00e9`) or not. A body sent with another `Content-Type` than JSON
+(`application/json`, `application/*+json` or none) is not checked; the endpoint refuses it as `invalid_request`.
 
 Messages and OpenAPI summaries are currently in Slovak; the codes are stable and language-neutral.
