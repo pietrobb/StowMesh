@@ -94,7 +94,8 @@ def _near_first(c, wh, cand_free, item_need, order_id, leaving=None):
                      f"FROM {S}.allocation a JOIN {S}.stock st ON st.id = a.stock_id "
                      "WHERE a.order_id = %(o)s AND a.status = 'open'", {"o": order_id}) if order_id else ():
         held[r.stock_id] = (r.location_id, held.get(r.stock_id, (None, Decimal(0)))[1] + D(r.rest))
-    near = sorted({loc for sid, (loc, rest) in held.items() if rest > (leaving or {}).get(sid, Decimal(0))})
+    leaving = leaving or {}                 # J3: mimo leaving je zastávkou každá otvorená rezervácia (ako pred H5)
+    near = sorted({loc for sid, (loc, rest) in held.items() if sid not in leaving or rest > leaving[sid]})
     locs = route.locations(c, {r[3] for rows in cand_free.values() for r in rows} | set(near))
     modes = route.modes_of(m, None)
     anchors = [locs[x] for x in sorted(set(near)) if x in locs]
@@ -901,7 +902,12 @@ def process_replan(c, ctx, *, request_id):
     for ln in {a.outbound_line_id: lines[a.outbound_line_id] for a in allocs}.values():
         plan_need[ln.item_id] = plan_need.get(ln.item_id, 0) + max(
             ln.qty_ordered - ln.qty_allocated - ln.qty_picked - ln.qty_short, Decimal(0))
-    plan = plan_candidates(c, req.warehouse_id, plan_need, exclude)
+    # J3: presun jednej rezervácie hľadá náhradu podľa zastávok jej výdajky (rezervácia podľa vzdialenosti) —
+    # presúvaná rezervácia zastávkou nie je; manko inventúry zasiahne viac výdajok, ostáva FIFO
+    one_order = req.reason != "count_shortage" and len({a.order_id for a in allocs}) == 1
+    plan = plan_candidates(c, req.warehouse_id, plan_need, exclude,
+                           order_id=allocs[0].order_id if one_order else None,
+                           leaving={a.stock_id: a.qty - a.picked_qty - a.short_qty for a in allocs})
     stocks = lock_stock(c, stock_ids + [x.stock_id for x in allocs] + plan_ids(plan))
     if req.reason == "count_shortage" and sorted(c.column(     # K14: množina rezervácií sa po zámkoch nesmie zmeniť
             f"SELECT a.id FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id WHERE s.location_id = %(l)s "

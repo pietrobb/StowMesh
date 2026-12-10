@@ -2,8 +2,9 @@
 import json
 from decimal import Decimal
 
-from .core import (S, DomainError, cancel_replans, emit, in_list, insert, lock, lock_ids, lock_open, lock_stock, new_status,
-                   normalize_code, quantity, set_status, sets, shrink_allocation, change_allocated)
+from .core import (CONTESTING_REPLAN, S, DomainError, cancel_replans, emit, in_list, insert, lock, lock_ids, lock_open,
+                   lock_stock, new_status, normalize_code, quantity, set_status, sets, shrink_allocation,
+                   change_allocated)
 from .outbound import _allocate_lines, _order_progress, _settle_line, plan_candidates, plan_ids, refill_short
 from .tasks import settle
 
@@ -230,6 +231,37 @@ def _version_frees(old, wanted, by_line):
     return out
 
 
+def _uncontested(c, order, frees, alloc_rows, priority, due_at):
+    """J1: časť uvoľňovaného tovaru neuvoľnenej výdajky, o ktorú nikto nesúperí — výdajka si ho ponechá hneď
+    v tej istej transakcii (inak by ostala short a tovar dostala až v dorezervovaní po kroku; v tej medzere by ho
+    vzala ručná rezervácia s nižšou prioritou alebo by výdajka vypadla z uvoľňovanej vlny). Súper o artikel (H1):
+    požiadavka na preplánovanie (CONTESTING_REPLAN) cudzej rezervácie, alebo iná výdajka short s otvoreným alebo
+    nedodaným riadkom artikla a vyšším poradím ako dorezervovanie (priorita, termín, id) — poradie podľa hlavičky
+    novej verzie."""
+    item_of = {a.stock_id: a.item_id for a in alloc_rows}
+    items = sorted({item_of[sid] for sid in frees})
+    if not items:
+        return {}
+    if due_at is None:
+        due = "o.due_at IS NOT NULL OR (o.due_at IS NULL AND o.id < %(o)s)"
+    else:
+        due = "o.due_at < %(d)s OR (o.due_at = %(d)s AND o.id < %(o)s)"
+    contested = set()
+    for k in range(0, len(items), 1000):                 # SQL Server: najviac 2 100 parametrov v príkaze
+        p = {"wh": order.warehouse_id, "o": order.id, "p": priority, **({"d": due_at} if due_at is not None else {})}
+        cond = f"IN ({in_list('i', items[k:k + 1000], p)})"
+        contested |= set(c.column(
+            f"SELECT r.item_id FROM {S}.replan_request r WHERE r.warehouse_id = %(wh)s AND r.item_id {cond} "
+            f"AND {CONTESTING_REPLAN} AND NOT EXISTS (SELECT 1 FROM {S}.allocation oa "
+            "WHERE oa.id = r.allocation_id AND oa.order_id = %(o)s)", p))
+        contested |= set(c.column(
+            f"SELECT l.item_id FROM {S}.outbound_order o JOIN {S}.outbound_line l ON l.order_id = o.id "
+            "WHERE o.warehouse_id = %(wh)s AND o.status = 'short' AND o.id <> %(o)s "
+            f"AND l.status IN ('open', 'short') AND l.item_id {cond} "
+            f"AND (o.priority > %(p)s OR (o.priority = %(p)s AND ({due})))", p))
+    return {sid: q for sid, q in frees.items() if item_of[sid] not in contested}
+
+
 def _version_problems(order, old, new):
     """Dôvody odmietnutia verzie (Z28 order.version.rejected); prázdny zoznam = verzia sa dá uplatniť."""
     if order.status not in VERSION_OPEN:
@@ -322,10 +354,14 @@ def change_outbound_order(c, ctx, *, order_id, erp_version, lines, priority=None
     plan = None
     if order.status != "new":
         frees = _version_frees(old, wanted, by_line)
-        # H1: vlastný uvoľňovaný tovar iba pri uvoľnenej výdajke; neuvoľnená ho prenechá súperiacej požiadavke
-        # (Q1, S5). H5: uvoľňované rezervácie nie sú zastávkou pri rezervácii podľa vzdialenosti
+        # H1: vlastný uvoľňovaný tovar si uvoľnená výdajka ponechá; neuvoľnená iba pri artikloch bez súpera (J1),
+        # inak ho prenechá súperiacej požiadavke (Q1, S5). H5: uvoľňované rezervácie nie sú zastávkou pri
+        # rezervácii podľa vzdialenosti
+        own = frees if order.status in ("released", "picking") else _uncontested(
+            c, order, frees, alloc_rows, order.priority if priority is None else priority,
+            order.due_at if due_at is None else due_at)
         plan = plan_candidates(c, order.warehouse_id, _version_need(c, order, old, new), order_id=order.id,
-                               extra_free=frees if order.status in ("released", "picking") else None, leaving=frees)
+                               extra_free=own, leaving=frees)
     lock_stock(c, [a.stock_id for a in alloc_rows] + (plan_ids(plan) if plan else []))
 
     touched, changed, removed, added = [], 0, 0, 0

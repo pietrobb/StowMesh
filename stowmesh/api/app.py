@@ -29,23 +29,24 @@ def _env_number(name, value, default, kind=float, upper=None, least=0, zero=True
     1_000, medzery, znamienko ani iné číslice — 1e-400 by sa potichu zmenil na 0), parameter iba číslo (nie bool)."""
     label = name[len("STOWMESH_"):].lower() if value is not None else name
     raw = os.environ.get(name, default) if value is None else value
+    shown = raw if len(str(raw)) <= 40 else f"{str(raw)[:16]}…{str(raw)[-8:]} ({len(str(raw))} znakov)"   # J3
     if isinstance(raw, bool) or not (isinstance(raw, numbers.Real) or (isinstance(raw, str) and _PLAIN.fullmatch(raw))):
-        raise ValueError(f"{label} = {raw!r}: musí byť číslo (napr. 30 alebo 0.5)")
+        raise ValueError(f"{label} = {shown!r}: musí byť číslo (napr. 30 alebo 0.5)")
     try:
         value = float(raw)
     except OverflowError:
-        raise ValueError(f"{label} = {raw}: číslo je príliš veľké") from None
+        raise ValueError(f"{label} = {shown}: číslo je príliš veľké") from None
     # H4: 0.<400 núl>1 alebo Fraction(1, 10**400) sa vo float zmení na 0 — potichu by vypli limit alebo plánovač
     if value == 0 and (re.search(r"[1-9]", raw) if isinstance(raw, str) else raw != 0):
-        raise ValueError(f"{label} = {raw}: číslo je príliš malé")
+        raise ValueError(f"{label} = {shown}: číslo je príliš malé")
     if kind is int and math.isfinite(value):
         if not value.is_integer():
-            raise ValueError(f"{label} = {raw}: musí byť celé číslo")
+            raise ValueError(f"{label} = {shown}: musí byť celé číslo")
         value = int(value)
     if (not math.isfinite(value) or value < 0 or (upper is not None and value > upper)
             or (value == 0 and not zero) or 0 < value < least):
         allowed = f"{'0 alebo ' if zero and least else ''}{least or 0:.4g} až {upper}"
-        raise ValueError(f"{label} = {raw}: povolené je {allowed}")
+        raise ValueError(f"{label} = {shown}: povolené je {allowed}")
     return value
 
 

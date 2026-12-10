@@ -580,3 +580,49 @@ def test_distance_ignores_stops_being_released(sw):
     finally:
         w.set("pick_alloc", "fifo")
         w.set("pick_alloc_days", 0)
+
+
+def test_distance_replan_follows_order_stops(sw):
+    # J3 (v13): preplánovanie rezervácie („Nenašiel som“ na S1A) hľadá náhradu pri zastávkach výdajky (A pri S-DOCK)
+    # — S1B vedľa, nie najstaršiu S2A v druhej budove (predtým plan_candidates bez order_id = FIFO)
+    from stowmesh.core import Replan, add_replan
+    from stowmesh.domain import _allowed
+    w, L = sw, sw.L
+    with w.db.begin() as c:
+        owner = c.scalar(f"SELECT owner_id FROM {S}.item WHERE id = %(i)s", {"i": w.x})
+        items = {}
+        for k in ("A", "B"):
+            items[k] = _insert(c, "item", dict(owner_id=owner, sku=f"RPL-{k}", name=k))
+            _insert(c, "erp_item_ref", dict(erp_system_id=w.erp, owner_id=owner, erp_code=f"RPL-{k}",
+                                            item_id=items[k]), returning=False)
+    for k, loc, age in (("A", "S-DOCK", 0), ("B", "S2A", 1), ("B", "S1A", 0), ("B", "S1B", 0)):
+        w.received_stock(f"RPL-{k}", 10, to=L[loc])
+        with w.db.begin() as c:
+            lot = c.scalar(f"SELECT lot_id FROM {S}.stock WHERE location_id = %(l)s AND item_id = %(i)s AND qty > 0",
+                           {"l": L[loc], "i": items[k]})
+            c.execute(f"UPDATE {S}.lot SET fifo_date = %(d)s WHERE id = %(id)s",
+                      {"d": c.scalar(f"SELECT fifo_date FROM {S}.lot WHERE id = %(id)s", {"id": lot})
+                       - timedelta(days=age), "id": lot})
+    w.set("pick_alloc", "distance")
+    w.set("pick_alloc_days", 1)
+    try:
+        o = w.do("create_outbound_order", warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id=w.next_doc("RPL"),
+                 erp_doc_no="RPL", lines=[("1", "RPL-A", 1), ("2", "RPL-B", 1)])["order_id"]
+        assert w.do("allocate", order_id=o)["status"] == "allocated"
+
+        def where_b():
+            with w.db.connect() as c:
+                return c.all(f"SELECT a.id, s.location_id FROM {S}.allocation a JOIN {S}.stock s ON s.id = a.stock_id "
+                             "WHERE a.order_id = %(o)s AND a.item_id = %(i)s AND a.status = 'open'",
+                             {"o": o, "i": items["B"]})
+        (b,) = where_b()
+        assert b.location_id == L["S1A"]
+        with w.db.begin() as c:
+            c.allowed = _allowed(w.db, c)
+            rid = add_replan(c, w.boss_ctx, Replan(w.wh, L["S1A"], items["B"], b.id, "not_found"))
+        w.do("process_replan", request_id=rid)
+        assert [x.location_id for x in where_b()] == [L["S1B"]]
+        w.do("cancel_order", order_id=o, reason="koniec testu")
+    finally:
+        w.set("pick_alloc", "fifo")
+        w.set("pick_alloc_days", 0)
