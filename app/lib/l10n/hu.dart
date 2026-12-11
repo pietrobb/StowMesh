@@ -524,6 +524,8 @@ const Map<String, String> hu = {
   'shelf.read': 'beolvasva',
   'shelf.gallery_short': 'Galériából',
   'login.pin_clear': 'Törlés',
+  'login.badge': 'Személyi kártya beolvasva',
+  'login.badge_hint': 'vagy olvasd be a személyi kártyád',
   'connect.or_manual': 'vagy add meg kézzel',
   'connect.scan_btn': 'QR-KÓD BEOLVASÁSA',
   'lang.title': 'Nyelv',

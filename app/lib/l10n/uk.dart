@@ -556,6 +556,8 @@ const Map<String, String> uk = {
   'shelf.read': 'прочитано',
   'shelf.gallery_short': 'З галереї',
   'login.pin_clear': 'Стерти',
+  'login.badge': 'Особисту картку зчитано',
+  'login.badge_hint': 'або відскануйте особисту картку',
   'connect.or_manual': 'або введи вручну',
   'connect.scan_btn': 'СКАНУВАТИ QR-КОД',
   'lang.title': 'Мова',

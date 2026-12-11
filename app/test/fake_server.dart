@@ -15,6 +15,7 @@ class FakeServer {
   int? idleMinutes; // the server's idle limit sent at login (null = an older server without it)
   String? userLang = 'sk';
   final calls = <String>[];
+  final logins = <Map<String, dynamic>>[]; // bodies of POST /v1/auth/login
   bool? uiEvents; // the server records the app use (null = an older server without the record)
   final uiBatches = <Map<String, dynamic>>[];
   final commands = <Map<String, dynamic>>[]; // bodies of POST /v1/commands/*, with 'command'
@@ -350,7 +351,8 @@ class FakeServer {
         return _json(200, {'lang': userLang});
       case '/v1/auth/login':
         final b = jsonDecode(r.body) as Map<String, dynamic>;
-        if (b['login'] != 'jano' || b['pin'] != '1234') {
+        logins.add(b);
+        if ((b['login'] != 'jano' && b['badge'] != 'CARD-JANO') || b['pin'] != '1234') {
           return _json(401, {'error': 'bad_login', 'message': 'Nesprávne meno alebo PIN'});
         }
         session = 'sess-${calls.length}';

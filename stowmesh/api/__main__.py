@@ -14,6 +14,9 @@ Pripojenie k databáze z premenných prostredia:
     python -m stowmesh.api service ERP-1 erp_adapter --erp ERP1   # token adaptéra ERP viazaný na svoj systém ERP
     python -m stowmesh.api service PC-KANC ucto               # token služobného účtu bez systému ERP
     python -m stowmesh.api pin jano                           # nastaví PIN (pýta sa)
+    python -m stowmesh.api badge jano                         # nová osobná karta (vypíše kód na tlač čiarového kódu)
+    python -m stowmesh.api badge jano --code 004711           # karta s vlastným kódom (napr. dochádzková karta)
+    python -m stowmesh.api badge jano --clear                 # zruší kartu
     python -m stowmesh.api revoke RF-07                       # stratené zariadenie: zneplatní tokeny
 """
 import argparse
@@ -61,6 +64,11 @@ def main():
     sv.add_argument("--erp", help="kód systému ERP (erp_system.code) — povinné pre adaptér ERP")
     p = sub.add_parser("pin")
     p.add_argument("login")
+    b = sub.add_parser("badge")
+    b.add_argument("login")
+    bx = b.add_mutually_exclusive_group()
+    bx.add_argument("--code", help="kód existujúcej karty (inak sa vygeneruje náhodný)")
+    bx.add_argument("--clear", action="store_true", help="zruší kartu")
     r = sub.add_parser("revoke")
     r.add_argument("code")
     a = ap.parse_args()
@@ -89,6 +97,11 @@ def main():
             if pin != getpass.getpass("PIN znova: "):
                 raise SystemExit("PIN sa nezhoduje")
             auth.set_pin(db, a.login, pin)
+        elif a.cmd == "badge":
+            try:
+                print(auth.set_badge(db, a.login, "" if a.clear else a.code) or "karta zrušená")
+            except ValueError as e:
+                raise SystemExit(str(e)) from None
         elif a.cmd == "revoke":
             print(f"zneplatnených tokenov: {auth.revoke_device(db, a.code)}")
     finally:

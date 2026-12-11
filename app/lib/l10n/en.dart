@@ -525,6 +525,8 @@ const Map<String, String> en = {
   'shelf.read': 'read',
   'shelf.gallery_short': 'From gallery',
   'login.pin_clear': 'Clear',
+  'login.badge': 'Personal card scanned',
+  'login.badge_hint': 'or scan your personal card',
   'connect.or_manual': 'or enter it by hand',
   'connect.scan_btn': 'SCAN QR CODE',
   'lang.title': 'Language',

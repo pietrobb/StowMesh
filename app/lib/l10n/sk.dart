@@ -540,6 +540,8 @@ const Map<String, String> sk = {
   'shelf.read': 'prečítané',
   'shelf.gallery_short': 'Z galérie',
   'login.pin_clear': 'Zmazať',
+  'login.badge': 'Osobná karta načítaná',
+  'login.badge_hint': 'alebo naskenujte osobnú kartu',
   'connect.or_manual': 'alebo zadaj ručne',
   'connect.scan_btn': 'NASKENOVAŤ QR KÓD',
   'lang.title': 'Jazyk',

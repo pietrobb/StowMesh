@@ -524,6 +524,8 @@ const Map<String, String> nl = {
   'shelf.read': 'gelezen',
   'shelf.gallery_short': 'Uit galerij',
   'login.pin_clear': 'Wissen',
+  'login.badge': 'Persoonlijke pas gescand',
+  'login.badge_hint': 'of scan je persoonlijke pas',
   'connect.or_manual': 'of vul het met de hand in',
   'connect.scan_btn': 'QR-CODE SCANNEN',
   'lang.title': 'Taal',

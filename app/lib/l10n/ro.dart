@@ -540,6 +540,8 @@ const Map<String, String> ro = {
   'shelf.read': 'citite',
   'shelf.gallery_short': 'Din galerie',
   'login.pin_clear': 'Șterge',
+  'login.badge': 'Card personal scanat',
+  'login.badge_hint': 'sau scanează cardul personal',
   'connect.or_manual': 'sau introdu manual',
   'connect.scan_btn': 'SCANEAZĂ CODUL QR',
   'lang.title': 'Limbă',

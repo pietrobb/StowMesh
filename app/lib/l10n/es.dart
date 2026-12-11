@@ -524,6 +524,8 @@ const Map<String, String> es = {
   'shelf.read': 'leídos',
   'shelf.gallery_short': 'De la galería',
   'login.pin_clear': 'Borrar',
+  'login.badge': 'Tarjeta personal escaneada',
+  'login.badge_hint': 'o escanee su tarjeta personal',
   'connect.or_manual': 'o introducirlo a mano',
   'connect.scan_btn': 'ESCANEAR CÓDIGO QR',
   'lang.title': 'Idioma',

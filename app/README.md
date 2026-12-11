@@ -68,7 +68,8 @@ when an `http://` address is typed, the connect screen warns about it.
 
 The second line (`stowmesh://connect?server=…&token=…`) is the connection code. Show it as a QR code and scan it
 on the first start of the app — or type the server address and the device token by hand. Workers then log in with
-their name and PIN (`python -m stowmesh.api pin LOGIN`).
+their name and PIN (`python -m stowmesh.api pin LOGIN`), or scan their personal card instead of typing the name
+(`python -m stowmesh.api badge LOGIN` prints the card code for a barcode) and type only the PIN.
 
 ## Build
 

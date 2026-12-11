@@ -71,10 +71,14 @@ CREATE TABLE stowmesh.app_user (
     display_name NVARCHAR(200) NOT NULL,
     lang NVARCHAR(3) NULL CONSTRAINT app_user_lang_check CHECK (lang NOT LIKE '%[^a-z]%' COLLATE Latin1_General_BIN2 AND LEN(lang) BETWEEN 2 AND 3 AND DATALENGTH(lang) = 2 * LEN(lang)),   -- ISO 639; NULL = language of the device
     pin_hash NVARCHAR(200) NULL,
+    badge NVARCHAR(64) NULL,   -- code of the personal card: scanned at login instead of typing the login (the PIN stays)
     is_active BIT NOT NULL DEFAULT 1,
     CONSTRAINT app_user_pkey PRIMARY KEY (id),
     CONSTRAINT app_user_login_key UNIQUE (login)
 )
+GO
+
+CREATE UNIQUE INDEX app_user_badge ON stowmesh.app_user (badge) WHERE badge IS NOT NULL
 GO
 
 CREATE TABLE stowmesh.borrower (
@@ -1681,8 +1685,8 @@ GO
 GRANT SELECT ON SCHEMA::stowmesh TO stowmesh_read
 GO
 
--- Čítací účet nevidí odtlačky PIN-ov a tokenov.
-DENY SELECT (pin_hash) ON stowmesh.app_user TO stowmesh_read
+-- Čítací účet nevidí odtlačky PIN-ov a tokenov ani kódy osobných kariet.
+DENY SELECT (pin_hash, badge) ON stowmesh.app_user TO stowmesh_read
 GO
 
 DENY SELECT (token_hash) ON stowmesh.api_token TO stowmesh_read

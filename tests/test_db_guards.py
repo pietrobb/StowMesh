@@ -212,6 +212,7 @@ def _as_reader(world, sql):
 
 
 @pytest.mark.parametrize("sql", ["SELECT pin_hash FROM {S}.app_user", "SELECT * FROM {S}.app_user",
+                                 "SELECT badge FROM {S}.app_user",
                                  "SELECT token_hash FROM {S}.api_token", "SELECT * FROM {S}.api_token"])
 def test_reader_does_not_see_secrets_Z16(world, st, sql):
     with pytest.raises(DatabaseError) as err:

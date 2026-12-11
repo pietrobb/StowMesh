@@ -46,7 +46,8 @@ class UiLog with WidgetsBindingObserver {
   static const batch = 300;
   static const gap = Duration(seconds: 2); // at least this long between two batches
   static const period = Duration(seconds: 60);
-  static const _secret = {'ConnectScreen'}; // codes scanned here carry the device token
+  // codes scanned here carry the device token (connect) or the personal card (login)
+  static const _secret = {'ConnectScreen', 'LoginScreen'};
 
   Store? _store;
   File? _file;
@@ -222,7 +223,9 @@ class UiLog with WidgetsBindingObserver {
   void api(String method, Uri uri, Object? body, int status, int ms, [ApiException? error]) {
     if (uri.path.endsWith('/v1/ui-events')) return;
     Object? sent = body;
-    if (uri.path.endsWith('/v1/auth/login') && body is Map) sent = {'login': body['login']};
+    if (uri.path.endsWith('/v1/auth/login') && body is Map) {
+      sent = body['badge'] != null ? {'badge': '[${'${body['badge']}'.length}]'} : {'login': body['login']};
+    }
     add('api', {
       'm': method,
       'p': uri.path,

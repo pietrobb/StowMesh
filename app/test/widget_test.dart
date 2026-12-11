@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +13,7 @@ import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/session.dart';
 import 'package:stowmesh_scanner/strings.dart';
+import 'package:stowmesh_scanner/ui_log.dart';
 import 'package:stowmesh_scanner/widgets/work_steps.dart';
 
 import 'fake_server.dart';
@@ -324,6 +326,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(session.stage, Stage.loggedOut);
     expect(find.byKey(const Key('login.button')), findsOneWidget);
+  });
+
+  testWidgets('login with the personal card: scan, PIN; the card code stays out of the record', (tester) async {
+    final server = FakeServer();
+    final session = newSession(server);
+    await session.start();
+    await session.connect('http://10.0.0.5:8080', deviceToken);
+    final scanner = ScanHub();
+    uiLog
+      ..enabled = null // not said yet: events are kept in memory
+      ..queue.clear();
+    await tester.pumpWidget(StowmeshApp(session: session, scanner: scanner));
+    await tester.pumpAndSettle();
+    expect(find.text(T('en')('login.badge_hint')), findsOneWidget);
+
+    scanner.add(const Scan('CARD-NOBODY', ScanSource.device));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('login.badge')), findsOneWidget);
+    expect(find.byKey(const Key('login.login')), findsNothing);
+    await tester.enterText(find.byKey(const Key('login.pin')), '1234');
+    await tester.tap(find.byKey(const Key('login.button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('login.error')), findsOneWidget);           // unknown card
+    expect(find.byKey(const Key('login.badge')), findsOneWidget);           // stays: scan again or go back to typing
+
+    await tester.tap(find.byKey(const Key('login.badge_clear')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('login.login')), findsOneWidget);
+    scanner.add(const Scan('CARD-JANO', ScanSource.keyboard));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('login.pin')), '1234');
+    await tester.tap(find.byKey(const Key('login.button')));
+    await tester.pumpAndSettle();
+    expect(session.stage, Stage.loggedIn);
+    expect(server.logins.last, {'badge': 'CARD-JANO', 'pin': '1234'});
+    final logged = jsonEncode(uiLog.queue);
+    expect(logged, contains('"scan"'));
+    expect(logged.contains('CARD-'), isFalse);                              // only the length of the card code
   });
 
   testWidgets('home: work waiting on the tiles; a newly allowed command shows up without logging out', (tester) async {

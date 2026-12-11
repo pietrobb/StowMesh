@@ -139,7 +139,8 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
 ### 1.9 People, devices, audit
 
 - **`app_user`, `user_role`, `device`, `work_session`, `api_token`, `pin_throttle`** — one open session per device;
-  tokens are stored only as hashes; failed PIN counters per login and per device.
+  tokens are stored only as hashes; failed PIN counters per login and per device. `app_user.badge` is the code of
+  the person's card, scanned at login instead of typing the login (the PIN stays).
 - **`client_command`** — idempotency of steps. The key is (`step_scope`, `client_step_id`): a scanner step lives in
   the scope of its device, an ERP message step in the scope of the inbox. The domain inserts it as the first
   statement of the transaction; a repeated step hits the key, the transaction rolls back and the stored result is
@@ -150,7 +151,7 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
 - **`event_log`** — operational log for diagnostics (logins, scan errors, slow queries).
 - **Permissions:** the application runs as role `stowmesh_app`, which does not own the schema: no UPDATE/DELETE on
   movements and status history, no DELETE on allocations, no writes to `status_transition`. Reports use
-  `stowmesh_read` (SELECT only; PIN and token hashes are hidden from it).
+  `stowmesh_read` (SELECT only; PIN and token hashes and card codes are hidden from it).
 
 ## 2. State machines
 

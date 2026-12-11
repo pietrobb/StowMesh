@@ -524,6 +524,8 @@ const Map<String, String> it = {
   'shelf.read': 'letti',
   'shelf.gallery_short': 'Dalla galleria',
   'login.pin_clear': 'Cancella',
+  'login.badge': 'Badge personale letto',
+  'login.badge_hint': 'oppure scansiona il badge personale',
   'connect.or_manual': 'o inseriscilo a mano',
   'connect.scan_btn': 'SCANSIONA QR CODE',
   'lang.title': 'Lingua',

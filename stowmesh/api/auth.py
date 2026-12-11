@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..core import NOW, S, Ctx, insert
 from ..db import PG, DatabaseError, is_unique_violation
@@ -112,6 +112,29 @@ def revoke_device(db, device_code):
                   "AND ended_at IS NULL", p)
         return c.execute(f"UPDATE {S}.api_token SET revoked_at = {NOW[c.dialect]} WHERE device_id = {dev} "
                          "AND revoked_at IS NULL", p)
+
+
+BADGE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"     # bez 0/O a 1/I — kód sa dá aj prečítať z karty
+
+
+def set_badge(db, login, badge=None):
+    """Kód osobnej karty: na zariadení sa naskenuje namiesto písania loginu, PIN ostáva. Bez kódu vygeneruje
+    náhodný (12 znakov); prázdny reťazec kartu zruší. Nová karta nahradí starú (stratená karta prestane platiť).
+    Vráti kód karty alebo None."""
+    if badge is None:
+        badge = "".join(secrets.choice(BADGE_ALPHABET) for _ in range(12))
+    badge = badge.strip() or None
+    if badge is not None and len(badge) > 64:
+        raise ValueError("Kód karty môže mať najviac 64 znakov")
+    with db.begin() as c:
+        try:
+            if not c.execute(f"UPDATE {S}.app_user SET badge = %(b)s WHERE login = %(l)s", {"b": badge, "l": login}):
+                raise ValueError(f"Používateľ {login} neexistuje")
+        except DatabaseError as e:
+            if is_unique_violation(e):
+                raise ValueError("Túto kartu už má iný používateľ") from None
+            raise
+    return badge
 
 
 def set_pin(db, login, pin):
@@ -229,8 +252,15 @@ def erp_scope(who, erp_system_id):
 
 class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    login: str = Field(min_length=1, max_length=64)
+    login: str | None = Field(None, min_length=1, max_length=64)
+    badge: str | None = Field(None, min_length=1, max_length=64)    # naskenovaná osobná karta namiesto loginu
     pin: str = Field(min_length=1, max_length=32)
+
+    @model_validator(mode="after")
+    def _login_or_badge(self):
+        if (self.login is None) == (self.badge is None):
+            raise ValueError("zadajte login alebo naskenujte osobnú kartu (iba jedno)")
+        return self
 
 
 router = APIRouter(prefix="/v1/auth", tags=["auth"])
@@ -278,15 +308,16 @@ def _ensure_throttle(db, subjects):
     return True
 
 
-def _take_attempt(db, login, device_id):
+def _take_attempt(db, login, device_id, subject=None):
     """Vezme pokus o PIN ešte pred jeho overením — na zariadenie aj na login (aj neexistujúci, aby 429 neprezradilo,
     či login existuje). Každý podmienený UPDATE zamkne svoj riadok, takže ani súbežné požiadavky neoveria viac ako
     PIN_MAX_FAILURES PIN-ov na login a PIN_DEVICE_FAILURES na zariadenie; potom je prihlásenie zablokované na
     PIN_LOCK_MINUTES. Počíta sa v okne PIN_LOCK_MINUTES od prvej chyby (staré preklepy sa nesčítajú naprieč zmenami).
+    subject = vlastné počítadlo namiesto loginu (neznáma karta: 'badge:…').
     Úspešné prihlásenie vynuluje počítadlo svojho loginu, zariadeniu vráti iba svoj pokus — inak by skladník
     vlastným PIN-om medzi pokusmi mazal limit hádania cudzích loginov. Vráti None (pokus vzatý), "device" alebo "login"."""
     with db.connect() as c:
-        subjects = (_device_subject(device_id), _login_subject(c, login))
+        subjects = (_device_subject(device_id), subject or _login_subject(c, login))
     if not _ensure_throttle(db, subjects):
         return "device"
     try:
@@ -315,21 +346,33 @@ def login(body: LoginRequest, request: Request, who: Principal = Depends(princip
     if who.user_id is not None:
         raise ApiError(403, "device_token_required", "Prihlásiť sa dá iba tokenom zariadenia")
     db = request.app.state.db
-    login_name = body.login.strip()
-    locked = _take_attempt(db, login_name, who.device_id)
+    subject = None
+    if body.badge is not None:
+        # karta nahrádza iba login: známa karta zdieľa limit PIN so svojím loginom, neznáma má vlastný
+        badge = body.badge.strip()
+        with db.connect() as c:
+            login_name = c.scalar(f"SELECT login FROM {S}.app_user WHERE badge = %(b)s", {"b": badge})
+        if login_name is None:
+            subject = f"badge:{badge.casefold()}"
+        shown = f"karta→{login_name}"                   # kód karty do logu nejde
+    else:
+        login_name = shown = body.login.strip()
+    locked = _take_attempt(db, login_name, who.device_id, subject)
     if locked is not None:
-        log.warning("prihlásenie zablokované (%s): login=%r zariadenie=%s", locked, body.login, who.device_id)
+        log.warning("prihlásenie zablokované (%s): login=%r zariadenie=%s", locked, shown, who.device_id)
         if locked == "device":
             raise ApiError(429, "device_locked", f"Priveľa chybných PIN na tomto zariadení — skúste o "
                                                  f"{PIN_LOCK_MINUTES} minút")
         raise ApiError(429, "pin_locked", f"Priveľa chybných PIN — skúste o {PIN_LOCK_MINUTES} minút "
                                           "alebo požiadajte vedúceho o nový PIN")
-    with db.connect() as c:
-        u = c.one(f"SELECT id, login, display_name, lang, pin_hash, is_active FROM {S}.app_user WHERE login = %(l)s",
-                  {"l": login_name})
+    u = None
+    if login_name is not None:
+        with db.connect() as c:
+            u = c.one(f"SELECT id, login, display_name, lang, pin_hash, is_active FROM {S}.app_user "
+                      "WHERE login = %(l)s", {"l": login_name})
     ok = verify_pin(body.pin, u.pin_hash if u is not None else None)    # PBKDF2 aj bez loginu (rovnaký čas)
     if u is None or not u.is_active or not ok:
-        log.warning("prihlásenie zamietnuté: login=%r zariadenie=%s", body.login, who.device_id)  # %r: bez CR/LF (M22)
+        log.warning("prihlásenie zamietnuté: login=%r zariadenie=%s", shown, who.device_id)  # %r: bez CR/LF (M22)
         raise ApiError(401, "bad_login", "Nesprávne meno alebo PIN")
     token = new_token()
     hours = request.app.state.session_hours

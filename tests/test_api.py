@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from stowmesh.api import create_app
-from stowmesh.api.auth import connect_link, issue_token, register_device, set_pin
+from stowmesh.api.auth import BADGE_ALPHABET, connect_link, issue_token, register_device, set_badge, set_pin
 from stowmesh.api.commands import PARAMS, ROLES
 from stowmesh.core import S
 from stowmesh.db import DatabaseError
@@ -148,6 +148,41 @@ def test_logout_and_relogin_revoke(api):
     assert api.post("/v1/auth/logout", second).status_code == 200
     assert me(second).status_code == 401
     assert api.post("/v1/auth/logout", api.erp).json()["error"] == "session_required"
+
+
+def test_badge_login(api):
+    """Osobná karta namiesto písania loginu na čítačke: PIN ostáva a limit chybných PIN zdieľa s loginom."""
+    db = api.w.db
+    for code in ("RF-CARD", "RF-CARD2"):
+        register_device(db, code, "scanner")
+    rf, rf2 = issue_token(db, "RF-CARD"), issue_token(db, "RF-CARD2")
+    login = lambda dev, badge, pin: api.post("/v1/auth/login", dev, badge=badge, pin=pin)  # noqa: E731
+    card = set_badge(db, "ucto")
+    assert len(card) == 12 and set(card) <= set(BADGE_ALPHABET)
+    r = login(rf, card, "567890")
+    assert r.status_code == 200, r.text
+    assert r.json()["user"]["login"] == "ucto"
+    assert login(rf, card, "000000").json()["error"] == "bad_login"
+    assert login(rf, "NEZNAMA", "567890").json()["error"] == "bad_login"
+    for body in ({"pin": "567890"}, {"login": "ucto", "badge": card, "pin": "567890"}):
+        r = api.post("/v1/auth/login", rf, **body)                              # login alebo karta, práve jedno
+        assert (r.status_code, r.json()["error"]) == (422, "invalid_request")
+    with pytest.raises(ValueError):
+        set_badge(db, "jano", card)                                             # jedna karta = jeden človek
+    with pytest.raises(ValueError):
+        set_badge(db, "nikto")
+    assert set_badge(db, "ucto", " 004711 ") == "004711"                        # vlastný kód, napr. dochádzková karta
+    assert login(rf, card, "567890").status_code == 401                         # stará karta prestala platiť
+    assert login(rf, "004711", "567890").status_code == 200
+
+    for _ in range(5):                                                          # chyby cez kartu zamknú aj login
+        assert login(rf2, "004711", "000000").status_code == 401
+    r = api.post("/v1/auth/login", rf2, login="ucto", pin="567890")
+    assert (r.status_code, r.json()["error"]) == (429, "pin_locked")
+    set_pin(db, "ucto", "567890")
+    assert set_badge(db, "ucto", "") is None                                    # zrušená karta
+    assert login(rf2, "004711", "567890").status_code == 401
+    assert api.post("/v1/auth/login", rf2, login="ucto", pin="567890").status_code == 200
 
 
 def test_my_language(api):

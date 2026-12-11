@@ -69,10 +69,13 @@ CREATE TABLE stowmesh.app_user (
     display_name VARCHAR(200) NOT NULL,
     lang VARCHAR(3) CONSTRAINT app_user_lang_check CHECK (lang ~ '^[a-z]{2,3}$'),   -- ISO 639; NULL = language of the device
     pin_hash VARCHAR(200),
+    badge VARCHAR(64),   -- code of the personal card: scanned at login instead of typing the login (the PIN stays)
     is_active BOOLEAN DEFAULT true NOT NULL,
     CONSTRAINT app_user_pkey PRIMARY KEY (id),
     CONSTRAINT app_user_login_key UNIQUE (login)
 );
+
+CREATE UNIQUE INDEX app_user_badge ON stowmesh.app_user (badge) WHERE badge IS NOT NULL;
 
 -- Z64: držiteľ výpožičky — meno (voľný text) a jedinečný identifikátor (osobné číslo, karta, IČO), voliteľne používateľ
 CREATE TABLE stowmesh.borrower (
@@ -1577,14 +1580,15 @@ REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON stowmesh.status_transition FROM stowm
 
 GRANT SELECT ON ALL TABLES IN SCHEMA stowmesh TO stowmesh_read;
 
--- Čítací účet nevidí odtlačky PIN-ov a tokenov: na týchto dvoch tabuľkách má právo iba na ostatné stĺpce.
+-- Čítací účet nevidí odtlačky PIN-ov a tokenov ani kódy osobných kariet: na týchto dvoch tabuľkách má právo iba na
+-- ostatné stĺpce.
 REVOKE SELECT ON stowmesh.app_user, stowmesh.api_token FROM stowmesh_read;
 
 DO $$ DECLARE t text; cols text; BEGIN
     FOREACH t IN ARRAY ARRAY['app_user', 'api_token'] LOOP
         SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) INTO cols
           FROM information_schema.columns
-         WHERE table_schema = 'stowmesh' AND table_name = t AND column_name NOT IN ('pin_hash', 'token_hash');
+         WHERE table_schema = 'stowmesh' AND table_name = t AND column_name NOT IN ('pin_hash', 'token_hash', 'badge');
         EXECUTE format('GRANT SELECT (%s) ON stowmesh.%I TO stowmesh_read', cols, t);
     END LOOP;
 END $$;

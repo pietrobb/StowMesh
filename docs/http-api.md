@@ -15,7 +15,7 @@ Every request carries `Authorization: Bearer <token>`. There are three kinds of 
 | Token | Created by | May do |
 |---|---|---|
 | **Device token** | `python -m stowmesh.api device RF-07 --kind scanner` (printed once) | only log a person in (`POST /v1/auth/login`) |
-| **Session token** | `POST /v1/auth/login {"login": "…", "pin": "…"}` with a device token | everything the person's roles allow, on that device; expires after `STOWMESH_SESSION_HOURS` (24) |
+| **Session token** | `POST /v1/auth/login {"login": "…", "pin": "…"}` or `{"badge": "…", "pin": "…"}` (scanned personal card instead of the login) with a device token | everything the person's roles allow, on that device; expires after `STOWMESH_SESSION_HOURS` (24) |
 | **Service token** | `python -m stowmesh.api service ERP-1 erp_adapter --erp ERP1` | an account without a PIN (adapter, office integration); with `--erp` it is bound to one ERP system |
 
 - Logging in ends any open session on the device. `POST /v1/auth/logout` ends the session; `GET /v1/auth/me` says who
@@ -24,7 +24,11 @@ Every request carries `Authorization: Bearer <token>`. There are three kinds of 
   letters; `null` = the language of the device). The app shows it on every device the person logs in on.
 - **PIN limits:** 5 wrong PINs for one login (also a non-existent one) or 10 on one device within 15 minutes lock
   logins for 15 minutes (429 `pin_locked` / `device_locked`). A PIN has at least 6 characters; the answer and its
-  timing do not reveal whether a login exists. A new PIN ends the user's sessions.
+  timing do not reveal whether a login exists. A new PIN ends the user's sessions. Wrong PINs with a card count
+  against the card owner's login; an unknown card has its own counter.
+- **Personal card:** `python -m stowmesh.api badge LOGIN` gives the person a random card code to print as a barcode;
+  `--code 004711` uses an existing card (e.g. the attendance card), `--clear` removes it. A new card replaces the old
+  one. The card only stands in for the login, the PIN is still needed.
 - `python -m stowmesh.api revoke RF-07` invalidates all tokens of a lost device.
 - `python -m stowmesh.api device RF-07 --server https://wms.example.com` also prints a **connection code**
   (`stowmesh://connect?server=…&token=…`) to show as a QR code; the app scans it on first start.

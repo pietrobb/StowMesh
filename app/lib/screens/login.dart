@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
+import '../scan.dart';
 import '../theme/stow_theme.dart';
 import '../widgets/language_button.dart';
+import '../widgets/scan_bar.dart';
 import '../widgets/stow_ui.dart';
 
-/// A person logs in on the connected device with name and PIN.
+/// A person logs in on the connected device with name and PIN, or scans the personal card instead of the name.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -13,12 +15,24 @@ class LoginScreen extends StatefulWidget {
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends State<LoginScreen> {
+class _LoginScreenState extends State<LoginScreen> with ScanListener {
   final _login = TextEditingController();
   final _pin = TextEditingController();
   final _pinFocus = FocusNode();
   bool _busy = false;
   String? _error;
+  String? _badge; // the scanned personal card stands in for the name
+
+  @override
+  void onScan(Scan scan) {
+    if (_busy) return;
+    setState(() {
+      _badge = scan.code;
+      _error = null;
+    });
+    _login.clear();
+    _pinFocus.requestFocus();
+  }
 
   @override
   void dispose() {
@@ -30,13 +44,13 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _submit() async {
     final app = App.of(context);
-    if (_login.text.trim().isEmpty || _pin.text.isEmpty) return;
+    if ((_badge == null && _login.text.trim().isEmpty) || _pin.text.isEmpty) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await app.session.login(_login.text, _pin.text);
+      await app.session.login(_login.text, _pin.text, badge: _badge);
     } catch (e) {
       if (mounted) {
         setState(() => _error = errorText(app.t, e));
@@ -150,15 +164,57 @@ class _LoginScreenState extends State<LoginScreen> {
                       ],
                     ),
                   ),
-                TextField(
-                  key: const Key('login.login'),
-                  controller: _login,
-                  autofocus: true,
-                  textInputAction: TextInputAction.next,
-                  style: const TextStyle(fontSize: 20),
-                  decoration: InputDecoration(labelText: t('login.login')),
-                  onSubmitted: (_) => _pinFocus.requestFocus(),
-                ),
+                if (_badge != null)
+                  Container(
+                    key: const Key('login.badge'),
+                    padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
+                    decoration: BoxDecoration(
+                      color: cs.secondaryContainer,
+                      borderRadius: BorderRadius.circular(StowSizes.radiusButton),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.badge, size: 32, color: cs.onSecondaryContainer),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            t('login.badge'),
+                            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: cs.onSecondaryContainer),
+                          ),
+                        ),
+                        IconButton(
+                          key: const Key('login.badge_clear'),
+                          icon: const Icon(Icons.close),
+                          color: cs.onSecondaryContainer,
+                          onPressed: _busy ? null : () => setState(() => _badge = null),
+                        ),
+                      ],
+                    ),
+                  )
+                else ...[
+                  ScanThrough( // a keyboard scanner's card goes to onScan, typed keys into the field
+                    controller: _login,
+                    child: TextField(
+                      key: const Key('login.login'),
+                      controller: _login,
+                      autofocus: true,
+                      textInputAction: TextInputAction.next,
+                      style: const TextStyle(fontSize: 20),
+                      decoration: InputDecoration(labelText: t('login.login')),
+                      onSubmitted: (_) => _pinFocus.requestFocus(),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Icon(Icons.badge_outlined, size: 20, color: cs.onSurfaceVariant),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(t('login.badge_hint'), style: TextStyle(fontSize: 15, color: cs.onSurfaceVariant)),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 14),
                 TextField(
                   key: const Key('login.pin'),

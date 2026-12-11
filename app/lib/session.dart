@@ -165,8 +165,10 @@ class Session extends ChangeNotifier {
     _set(Stage.disconnected);
   }
 
-  Future<void> login(String login, String pin) async {
-    final r = await api!.post('/v1/auth/login', token: _deviceToken!, body: {'login': login.trim(), 'pin': pin});
+  /// Login with the typed login, or with the scanned personal card ([badge]) instead of it.
+  Future<void> login(String login, String pin, {String? badge}) async {
+    final who = badge != null ? {'badge': badge} : {'login': login.trim()};
+    final r = await api!.post('/v1/auth/login', token: _deviceToken!, body: {...who, 'pin': pin});
     _sessionToken = r['token'] as String;
     await store.write('session_token', _sessionToken);
     final idle = r['idle_minutes'];
