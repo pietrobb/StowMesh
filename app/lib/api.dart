@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'ui_log.dart';
+import 'version.dart';
 
 /// Error from the server ({"error": code, "message": text}) or from the network (status 0).
 class ApiException implements Exception {
@@ -73,6 +74,7 @@ class ApiClient {
         'Authorization': 'Bearer $token',
         'Content-Type': 'application/json',
         'Accept': 'application/json',
+        'User-Agent': appUserAgent,
       };
 
   /// Every call goes to the record of the app use ([uiLog]) with its time and result.
