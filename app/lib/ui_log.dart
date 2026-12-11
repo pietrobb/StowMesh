@@ -21,8 +21,8 @@ final uiLog = UiLog();
 /// waiting events are deleted and nothing more is recorded. PIN and connect codes are never recorded.
 class UiLog with WidgetsBindingObserver {
   UiLog({DateTime Function()? clock, Random? random})
-      : _clock = clock ?? DateTime.now,
-        run = _hex(random ?? Random.secure(), 16);
+    : _clock = clock ?? DateTime.now,
+      run = _hex(random ?? Random.secure(), 16);
 
   static String _hex(Random r, int n) => [for (var i = 0; i < n; i++) r.nextInt(16).toRadixString(16)].join();
 
@@ -97,7 +97,18 @@ class UiLog with WidgetsBindingObserver {
     // after the first frame: then this observer is asked about the back key before the navigator handles it
     WidgetsBinding.instance.addPostFrameCallback((_) => WidgetsBinding.instance.addObserver(this));
     _tick ??= Timer.periodic(period, (_) => flush());
-    add('app', {'what': 'start'});
+    add('app', {'what': 'start', ...displayProfile()});
+  }
+
+  /// The screen of the device as the layout sees it — compare with the profile of test/zebra_layout_test.dart.
+  static Map<String, Object?> displayProfile() {
+    final p = WidgetsBinding.instance.platformDispatcher;
+    final v = p.implicitView ?? (p.views.isEmpty ? null : p.views.first);
+    return {
+      if (v != null) 'px': '${v.physicalSize.width.round()}x${v.physicalSize.height.round()}',
+      if (v != null) 'dpr': v.devicePixelRatio,
+      'font': p.textScaleFactor,
+    };
   }
 
   void add(String kind, [Map<String, Object?> data = const {}, String? screen]) {
@@ -124,7 +135,10 @@ class UiLog with WidgetsBindingObserver {
 
   /// Details of one event: long texts cut, the whole under the server limit (2 000 characters).
   static Map<String, Object?> _data(Map<String, Object?> d) {
-    final out = {for (final e in d.entries) if (e.value != null) e.key: e.value is String ? _clip(e.value as String, 400) : e.value};
+    final out = {
+      for (final e in d.entries)
+        if (e.value != null) e.key: e.value is String ? _clip(e.value as String, 400) : e.value,
+    };
     if (jsonEncode(out).length > 1800) out.remove('body');
     return jsonEncode(out).length > 1800 ? {'cut': true} : out;
   }
@@ -303,25 +317,25 @@ class UiLog with WidgetsBindingObserver {
 
   /// Wraps the whole app: every tap is recorded with the button (type, key, text) under the finger.
   Widget wrap(Widget child) => Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (e) {
-          _downAt = e.position;
-          _downTime = _clock();
-        },
-        onPointerUp: (e) {
-          final at = _downAt, t0 = _downTime;
-          _downAt = null;
-          if (at == null || (e.position - at).distance > 24) return; // a scroll or swipe, not a tap
-          final hold = t0 == null ? 0 : _clock().difference(t0).inMilliseconds;
-          add('tap', {
-            ...?describeAt(e.position, e.viewId),
-            'x': e.position.dx.round(),
-            'y': e.position.dy.round(),
-            if (hold >= 500) 'hold': hold,
-          });
-        },
-        child: child,
-      );
+    behavior: HitTestBehavior.translucent,
+    onPointerDown: (e) {
+      _downAt = e.position;
+      _downTime = _clock();
+    },
+    onPointerUp: (e) {
+      final at = _downAt, t0 = _downTime;
+      _downAt = null;
+      if (at == null || (e.position - at).distance > 24) return; // a scroll or swipe, not a tap
+      final hold = t0 == null ? 0 : _clock().difference(t0).inMilliseconds;
+      add('tap', {
+        ...?describeAt(e.position, e.viewId),
+        'x': e.position.dx.round(),
+        'y': e.position.dy.round(),
+        if (hold >= 500) 'hold': hold,
+      });
+    },
+    child: child,
+  );
 
   static bool _named(Widget w) =>
       w is ButtonStyleButton ||
@@ -355,7 +369,11 @@ class UiLog with WidgetsBindingObserver {
     // the path is every hit object with all its render parents
     final hit = <RenderObject>{};
     for (final e in result.path) {
-      for (var ro = e.target is RenderObject ? e.target as RenderObject : null; ro != null && hit.add(ro); ro = ro.parent) {}
+      for (
+        var ro = e.target is RenderObject ? e.target as RenderObject : null;
+        ro != null && hit.add(ro);
+        ro = ro.parent
+      ) {}
     }
     Element? named, tappable;
     void visit(Element el) {

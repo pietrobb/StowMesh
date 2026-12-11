@@ -117,6 +117,23 @@ final _entries = [
   _Entry('menu.shelf', StowActivity.shelf, Icons.document_scanner_outlined, '', (_) => const ShelfCheckScreen()),
 ];
 
+/// [style] made smaller when the longest word of [text] would not fit [width] at the device font size — a long
+/// word ("Vychystávanie") would otherwise break in the middle.
+TextStyle _fitWords(BuildContext context, String text, TextStyle style, double width) {
+  final full = Theme.of(context).textTheme.bodyMedium!.merge(style); // as the Text in the Card will draw it
+  var need = 0.0;
+  for (final word in text.split(RegExp(r'\s+'))) {
+    final painter = TextPainter(
+      text: TextSpan(text: word, style: full),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    if (painter.width > need) need = painter.width;
+    painter.dispose();
+  }
+  return need <= width ? style : style.copyWith(fontSize: style.fontSize! * width / need * 0.98);
+}
+
 /// Tiles of the work the logged-in person may do, each with how much of it waits.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -177,18 +194,22 @@ class _HomeScreenState extends State<HomeScreen> {
           padding: EdgeInsets.zero,
           children: [
             _header(context),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-              child: GridView.count(
-                crossAxisCount: 2,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: isCompact(context) ? 0.88 : 0.9,
-                children: [for (final e in entries) _tile(context, e)],
+            // Two tiles per row, as tall as the longer one needs: a larger font on the device grows the tile
+            // instead of cutting its text off (pilot Zebra 11.12.: "Miesto spojenia / nič nečaká").
+            for (var i = 0; i < entries.length; i += 2)
+              Padding(
+                padding: EdgeInsets.fromLTRB(16, i == 0 ? 16 : 12, 16, i + 2 >= entries.length ? 16 : 0),
+                child: IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: _tile(context, entries[i])),
+                      const SizedBox(width: 12),
+                      Expanded(child: i + 1 < entries.length ? _tile(context, entries[i + 1]) : const SizedBox()),
+                    ],
+                  ),
+                ),
               ),
-            ),
           ],
         ),
       ),
@@ -206,20 +227,23 @@ class _HomeScreenState extends State<HomeScreen> {
       title: s.user?.displayName ?? '',
       titleKey: const Key('home.name'),
       under: total > 0 ? BrandPill(t('home.waiting', {'n': '$total'}), key: const Key('home.waiting')) : null,
-      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-        const LanguageButton(),
-        const SizedBox(width: 4),
-        IconButton(
-          key: const Key('home.logout'),
-          tooltip: t('home.logout'),
-          style: IconButton.styleFrom(
-            foregroundColor: Colors.white,
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.5), width: 2),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const LanguageButton(),
+          const SizedBox(width: 4),
+          IconButton(
+            key: const Key('home.logout'),
+            tooltip: t('home.logout'),
+            style: IconButton.styleFrom(
+              foregroundColor: Colors.white,
+              side: BorderSide(color: Colors.white.withValues(alpha: 0.5), width: 2),
+            ),
+            icon: const Icon(Icons.logout),
+            onPressed: s.logout,
           ),
-          icon: const Icon(Icons.logout),
-          onPressed: s.logout,
-        ),
-      ]),
+        ],
+      ),
     );
   }
 
@@ -234,53 +258,60 @@ class _HomeScreenState extends State<HomeScreen> {
         ? t('home.anytime')
         : (n == null ? '' : (idle ? t('home.nothing') : t.n(e.countKey!, n)));
     final small = isCompact(context); // a reader: two tiles of 150 dp side by side
+    final pad = small ? 10.0 : 16.0;
+    // half of the screen less the paddings, the gap and the card margins (4 dp each side)
+    final width = (MediaQuery.sizeOf(context).width - 32 - 12) / 2 - 8 - 2 * pad;
+    final titleStyle = _fitWords(
+      context,
+      t(e.label),
+      TextStyle(fontSize: small ? 17 : 21, height: 1.15, fontWeight: FontWeight.w800, color: fg),
+      width,
+    );
     final content = Padding(
-      padding: EdgeInsets.all(small ? 10 : 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: small ? 46 : 64,
-                height: small ? 46 : 64,
-                decoration: BoxDecoration(
-                  color: idle ? a.color.withValues(alpha: 0.12) : Colors.white.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(18),
+      padding: EdgeInsets.all(pad),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: small ? 150 : 190),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: small ? 46 : 64,
+                  height: small ? 46 : 64,
+                  decoration: BoxDecoration(
+                    color: idle ? a.color.withValues(alpha: 0.12) : Colors.white.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Icon(e.icon, size: small ? 28 : 40, color: idle ? a.color : Colors.white),
                 ),
-                child: Icon(e.icon, size: small ? 28 : 40, color: idle ? a.color : Colors.white),
-              ),
-              const Spacer(),
-              if (n != null && n > 0)
-                Badge.count(
-                  key: Key('${e.label}.badge'),
-                  count: n,
-                  maxCount: 999,
-                  backgroundColor: Colors.white,
-                  textColor: a.color,
-                ),
-            ],
-          ),
-          const Spacer(),
-          Text(
-            t(e.label),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: small ? 17 : 21, height: 1.15, fontWeight: FontWeight.w800, color: fg),
-          ),
-          SizedBox(height: small ? 2 : 4),
-          Text(
-            sub,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: small ? 14 : 16,
-              fontWeight: FontWeight.w600,
-              color: idle ? cs.onSurfaceVariant : Colors.white.withValues(alpha: 0.85),
+                const Spacer(),
+                if (n != null && n > 0)
+                  Badge.count(
+                    key: Key('${e.label}.badge'),
+                    count: n,
+                    maxCount: 999,
+                    backgroundColor: Colors.white,
+                    textColor: a.color,
+                  ),
+              ],
             ),
-          ),
-        ],
+            const Spacer(),
+            Text(t(e.label), maxLines: 2, overflow: TextOverflow.ellipsis, style: titleStyle),
+            SizedBox(height: small ? 2 : 4),
+            Text(
+              sub,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: small ? 14 : 16,
+                fontWeight: FontWeight.w600,
+                color: idle ? cs.onSurfaceVariant : Colors.white.withValues(alpha: 0.85),
+              ),
+            ),
+          ],
+        ),
       ),
     );
     return Card(

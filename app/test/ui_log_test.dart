@@ -16,27 +16,37 @@ class SettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        body: Column(children: [
-          FilledButton(key: const Key('ask.yes'), onPressed: () {}, child: const Text('ÁNO')),
-          IconButton(tooltip: 'Späť', onPressed: () {}, icon: const Icon(Icons.arrow_back)),
-          const SizedBox(width: 200, child: TextField(decoration: InputDecoration(labelText: 'Množstvo'))),
-        ]),
-      );
+    body: Column(
+      children: [
+        FilledButton(key: const Key('ask.yes'), onPressed: () {}, child: const Text('ÁNO')),
+        IconButton(tooltip: 'Späť', onPressed: () {}, icon: const Icon(Icons.arrow_back)),
+        const SizedBox(
+          width: 200,
+          child: TextField(decoration: InputDecoration(labelText: 'Množstvo')),
+        ),
+      ],
+    ),
+  );
 }
 
 void main() {
   test('every server call is recorded with its time; the PIN and the batch call itself never', () async {
     uiLog.queue.clear();
-    final api = ApiClient('wms.test', client: MockClient((r) async {
-      if (r.url.path == '/v1/commands/pick') {
-        return http.Response.bytes(utf8.encode(jsonEncode({'error': 'wrong_item', 'message': 'Iný artikel'})), 409);
-      }
-      return http.Response(jsonEncode({'ok': true}), r.url.path == '/v1/auth/login' ? 200 : 202);
-    }));
+    final api = ApiClient(
+      'wms.test',
+      client: MockClient((r) async {
+        if (r.url.path == '/v1/commands/pick') {
+          return http.Response.bytes(utf8.encode(jsonEncode({'error': 'wrong_item', 'message': 'Iný artikel'})), 409);
+        }
+        return http.Response(jsonEncode({'ok': true}), r.url.path == '/v1/auth/login' ? 200 : 202);
+      }),
+    );
     await api.post('/v1/auth/login', token: 'd', body: {'login': 'jano', 'pin': '123456'});
     await api.get('/v1/items', token: 's', query: {'code': '4251475129659'});
-    await expectLater(api.post('/v1/commands/pick', token: 's', body: {'task_id': 5, 'qty': 1}),
-        throwsA(isA<ApiException>()));
+    await expectLater(
+      api.post('/v1/commands/pick', token: 's', body: {'task_id': 5, 'qty': 1}),
+      throwsA(isA<ApiException>()),
+    );
     await api.post('/v1/ui-events', token: 's', body: {'events': []});
     final d = [for (final e in uiLog.queue) e['d'] as Map];
     expect(uiLog.queue.map((e) => e['k']).toSet(), {'api'});
@@ -130,11 +140,13 @@ void main() {
 
   testWidgets('taps name the button under the finger and the screen; connect codes are hidden', (tester) async {
     final log = UiLog();
-    await tester.pumpWidget(MaterialApp(
-      navigatorObservers: [log.observer],
-      builder: (context, child) => log.wrap(child!),
-      home: const SettingsScreen(),
-    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorObservers: [log.observer],
+        builder: (context, child) => log.wrap(child!),
+        home: const SettingsScreen(),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(log.queue.single['k'], 'screen');
     expect(log.queue.single['s'], 'SettingsScreen');
@@ -143,7 +155,10 @@ void main() {
     await tester.tap(find.byType(IconButton));
     await tester.tap(find.byType(TextField));
     await tester.pump();
-    final taps = [for (final e in log.queue) if (e['k'] == 'tap') e['d'] as Map];
+    final taps = [
+      for (final e in log.queue)
+        if (e['k'] == 'tap') e['d'] as Map,
+    ];
     expect(taps[0], containsPair('w', 'FilledButton'));
     expect(taps[0], containsPair('key', 'ask.yes'));
     expect(taps[0], containsPair('label', 'ÁNO'));
@@ -153,7 +168,10 @@ void main() {
 
     log.scan('4251475129659', 'device', 'EAN13');
     log.scan('stowmesh://connect?server=x&token=secret', 'camera', null);
-    final scans = [for (final e in log.queue) if (e['k'] == 'scan') e['d'] as Map];
+    final scans = [
+      for (final e in log.queue)
+        if (e['k'] == 'scan') e['d'] as Map,
+    ];
     expect(scans[0]['code'], '4251475129659');
     expect(scans[1]['code'], '[40]');
   });
@@ -176,10 +194,22 @@ void main() {
     expect(d['stack'], contains('ui_log_test.dart'));
   });
 
+  testWidgets('the start of the app records the screen: pixels, density and font size of the device', (tester) async {
+    tester.view.physicalSize = const Size(480, 800);
+    tester.view.devicePixelRatio = 1.5;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.15;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    expect(UiLog.displayProfile(), {'px': '480x800', 'dpr': 1.5, 'font': 1.15});
+  });
+
   test('a fault with a huge message still fits one event of the server (2000 characters)', () {
     final log = UiLog();
-    log.crash(FlutterError('x' * 5000), StackTrace.fromString(List.filled(40, '#0 ${'y' * 300}').join('\n')),
-        'z' * 1000);
+    log.crash(
+      FlutterError('x' * 5000),
+      StackTrace.fromString(List.filled(40, '#0 ${'y' * 300}').join('\n')),
+      'z' * 1000,
+    );
     expect(jsonEncode(log.queue.single['d']).length, lessThanOrEqualTo(2000));
   });
 }

@@ -107,15 +107,22 @@ class _StowmeshAppState extends State<StowmeshApp> with WidgetsBindingObserver {
             shortcuts: padShortcuts,
             title: 'Stowmesh',
             debugShowCheckedModeBanner: false,
-            locale: Locale(t.lang),   // dialogs, date picker, text direction in the same language as the app
+            locale: Locale(t.lang), // dialogs, date picker, text direction in the same language as the app
             supportedLocales: [for (final c in T.codes) Locale(c)],
             localizationsDelegates: GlobalMaterialLocalizations.delegates,
             theme: StowTheme.light(),
             darkTheme: StowTheme.dark(),
             themeMode: ThemeMode.light, // the light theme has the highest contrast under warehouse lamps
-            builder: (context, child) => uiLog.wrap(MediaQuery.sizeOf(context).width < 380   // Zebra: smaller big type
-                ? Theme(data: StowTheme.compact(Theme.of(context)), child: child!)
-                : child!),
+            // Zebra: smaller big type, and the device font size counts at most ×1.15 (Android "Large") — the work
+            // texts are big already; at "Largest" the item would drop off the pick screen.
+            builder: (context, child) => uiLog.wrap(
+              MediaQuery.sizeOf(context).width < 380
+                  ? MediaQuery.withClampedTextScaling(
+                      maxScaleFactor: 1.15,
+                      child: Theme(data: StowTheme.compact(Theme.of(context)), child: child!),
+                    )
+                  : child!,
+            ),
             home: switch (session.stage) {
               Stage.starting => const Scaffold(body: Center(child: CircularProgressIndicator())),
               Stage.disconnected => const ConnectScreen(),
