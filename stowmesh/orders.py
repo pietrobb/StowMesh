@@ -233,11 +233,13 @@ def _version_frees(old, wanted, by_line):
 
 def _version_limits(c, order, frees, alloc_rows, priority, due_at):
     """Koľko si neuvoľnená výdajka smie pri novej verzii nových rezervácií vziať z artikla, ktorý uvoľňuje
-    {item_id: qty}; artikel bez súpera limit nemá (J1: tovar si ponechá hneď v tej istej transakcii). Súper (H1):
-    výdajka s vyšším poradím ako dorezervovanie (priorita, termín, id; poradie C podľa hlavičky novej verzie) —
-    jej rezervácia čaká na preplánovanie (CONTESTING_REPLAN, X3: iba výdajka s vyšším poradím), alebo je short
-    s otvoreným alebo nedodaným riadkom artikla. Limit = voľný tovar artikla vrátane uvoľňovaného − potreba súperov
-    (X1: aj tovar, ktorý už na riadku zásoby ležal voľný; X2: súperom sa odloží iba to, čo potrebujú)."""
+    {item_id: qty}; artikel bez súpera limit nemá (J1: tovar si ponechá hneď v tej istej transakcii). Súperi sú
+    tí, ktorých dorezervovanie obslúži skôr (H1, A1): každá súperiaca požiadavka na preplánovanie (CONTESTING_REPLAN
+    — dorezervovanie ju spracuje prvú bez ohľadu na poradie jej výdajky, Q1) — rezervácia inej výdajky potrebuje
+    svoj zvyšok, inventúrne manko (A2) odpis, ktorý voľný tovar jeho lokácie nepokryje; potom výdajka short
+    s vyšším poradím (priorita, termín, id; poradie C podľa hlavičky novej verzie) s otvoreným alebo nedodaným
+    riadkom artikla. Limit = voľný tovar artikla vrátane uvoľňovaného − potreba súperov (X1: aj tovar, ktorý už na
+    riadku zásoby ležal voľný; X2: súperom sa odloží iba to, čo potrebujú)."""
     item_of = {a.stock_id: a.item_id for a in alloc_rows}
     items = sorted({item_of[sid] for sid in frees})
     if not items:
@@ -247,21 +249,36 @@ def _version_limits(c, order, frees, alloc_rows, priority, due_at):
     else:
         due = "o.due_at < %(d)s OR (o.due_at = %(d)s AND o.id < %(o)s)"
     ahead = f"o.id <> %(o)s AND (o.priority > %(p)s OR (o.priority = %(p)s AND ({due})))"
-    need = {}
+    need, writeoff = {}, {}
     for k in range(0, len(items), 1000):                 # SQL Server: najviac 2 100 parametrov v príkaze
         p = {"wh": order.warehouse_id, "o": order.id, "p": priority, **({"d": due_at} if due_at is not None else {})}
         cond = f"IN ({in_list('i', items[k:k + 1000], p)})"
         for r in c.all(
                 f"SELECT a.item_id, SUM(a.qty - a.picked_qty - a.short_qty) AS q FROM {S}.allocation a "
-                f"JOIN {S}.outbound_order o ON o.id = a.order_id WHERE a.status = 'open' AND a.item_id {cond} "
+                f"WHERE a.status = 'open' AND a.item_id {cond} AND a.order_id <> %(o)s "
                 f"AND a.id IN (SELECT r.allocation_id FROM {S}.replan_request r WHERE r.warehouse_id = %(wh)s "
-                f"AND r.item_id {cond} AND {CONTESTING_REPLAN}) AND {ahead} GROUP BY a.item_id", p) + c.all(
+                f"AND r.item_id {cond} AND {CONTESTING_REPLAN}) GROUP BY a.item_id", p) + c.all(
                 f"SELECT l.item_id, SUM(l.qty_ordered - l.qty_allocated - l.qty_picked - l.qty_short) AS q "
                 f"FROM {S}.outbound_order o JOIN {S}.outbound_line l ON l.order_id = o.id "
                 "WHERE o.warehouse_id = %(wh)s AND o.status = 'short' "
                 f"AND l.status IN ('open', 'short') AND l.item_id {cond} AND {ahead} GROUP BY l.item_id", p):
             if D(r.q) > 0:
                 need[r.item_id] = need.get(r.item_id, Decimal(0)) + D(r.q)
+        for r in c.all(f"SELECT r.location_id, r.item_id, SUM(r.writeoff_qty) AS q FROM {S}.replan_request r "
+                       f"WHERE r.warehouse_id = %(wh)s AND r.item_id {cond} AND r.allocation_id IS NULL "
+                       f"AND r.writeoff_qty > 0 AND {CONTESTING_REPLAN} GROUP BY r.location_id, r.item_id", p):
+            writeoff[(r.location_id, r.item_id)] = D(r.q)
+    if writeoff:                    # A2: odpis berie najprv voľné na lokácii (aj uvoľňované), zvyšok rezervácie
+        p = {}
+        for st in c.all(f"SELECT id, location_id, item_id, qty - allocated_qty AS free FROM {S}.stock "
+                        f"WHERE location_id IN ({in_list('l', sorted({x for x, _ in writeoff}), p)}) "
+                        f"AND item_id IN ({in_list('i', sorted({i for _, i in writeoff}), p)})", p):
+            key = (st.location_id, st.item_id)
+            if key in writeoff:
+                writeoff[key] -= D(st.free) + frees.get(st.id, 0)
+        for (_, item_id), q in writeoff.items():
+            if q > 0:
+                need[item_id] = need.get(item_id, Decimal(0)) + q
     if not need:
         return {}
     pool = _candidates(c, order.warehouse_id, sorted(need), extra_free=frees)

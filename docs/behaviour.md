@@ -91,8 +91,10 @@ Each process: trigger → steps → result → rules.
   orders not yet released. A request of a released allocation is cancelled with it. Refilling right after a step
   allocates only the items that step freed or received; other waiting lines of the same order get their goods on
   the next scheduler tick (about a minute). A new version of an order that is not released yet keeps the goods it is
-  releasing for items nobody competes for. Rivals are orders ranked before it (priority, due time, age): a released
-  order whose allocation of the item waits for a replan, or a short order missing the item. For an item with rivals
+  releasing for items nobody competes for. Rivals are those refilling serves first: every competing replan request
+  of the item whatever its order's rank (an allocation of another order waiting for a replan, or a count write-off
+  that the free goods on its location do not cover), then a short order ranked before it (priority, due time, age)
+  missing the item. For an item with rivals
   the new version takes at most the free goods of the item (including those it releases) minus what the rivals
   still need; the rest stays free for them. A released order's new version may reuse its own goods.
 - Every allocation has an age and a holder; cancelling the order in the ERP releases allocations at once.
