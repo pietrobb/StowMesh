@@ -15,6 +15,8 @@ class FakeServer {
   int? idleMinutes; // the server's idle limit sent at login (null = an older server without it)
   String? userLang = 'sk';
   final calls = <String>[];
+  bool? uiEvents; // the server records the app use (null = an older server without the record)
+  final uiBatches = <Map<String, dynamic>>[];
   final commands = <Map<String, dynamic>>[]; // bodies of POST /v1/commands/*, with 'command'
   final _steps = <String, Map<String, dynamic>>{};
   final parcels = <String, Map<String, Object?>>{};
@@ -336,7 +338,12 @@ class FakeServer {
                 'device_id': 1, 'user_id': 5, 'session_id': 9, 'roles': ['picker'],
                 'commands': userCommands,
                 'user': {'login': 'jano', 'display_name': 'Ján', 'lang': userLang},
+                'ui_events': ?uiEvents,
               });
+      case '/v1/ui-events':
+        final b = jsonDecode(r.body) as Map<String, dynamic>;
+        uiBatches.add(b);
+        return _json(200, {'accepted': (b['events'] as List).length, 'enabled': uiEvents ?? false});
       case '/v1/auth/me/lang':
         if (!isSession) return _json(403, {'error': 'session_required', 'message': 'Iba prihlásený človek'});
         userLang = (jsonDecode(r.body) as Map<String, dynamic>)['lang'] as String?;

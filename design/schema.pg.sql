@@ -702,6 +702,32 @@ CREATE TABLE stowmesh.event_log (
     CONSTRAINT event_log_session_id_fkey FOREIGN KEY(session_id) REFERENCES stowmesh.work_session (id)
 );
 
+-- záznam ovládania aplikácie (obrazovky, skeny, ťuknutia, odpovede servera) — podklad na zlepšenie obrazoviek;
+-- (device_id, run_id, seq) = poradie v jednom behu aplikácie, opakované odoslanie dávky sa zapíše raz
+CREATE TABLE stowmesh.ui_event (
+    id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
+    device_id INTEGER NOT NULL,
+    user_id INTEGER,
+    session_id BIGINT,
+    run_id VARCHAR(32) NOT NULL,
+    seq INTEGER NOT NULL CONSTRAINT ui_event_seq_check CHECK (seq >= 0),
+    occurred_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    received_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    clock_skew_ms BIGINT NOT NULL,
+    screen VARCHAR(60),
+    kind VARCHAR(20) NOT NULL CONSTRAINT ui_event_kind_check CHECK (kind IN ('app', 'screen', 'back', 'tap', 'scan', 'api', 'error', 'msg')),
+    payload JSONB DEFAULT '{}' NOT NULL,
+    CONSTRAINT ui_event_pkey PRIMARY KEY (id),
+    CONSTRAINT ui_event_device_id_run_id_seq_key UNIQUE (device_id, run_id, seq),
+    CONSTRAINT ui_event_device_id_fkey FOREIGN KEY(device_id) REFERENCES stowmesh.device (id),
+    CONSTRAINT ui_event_user_id_fkey FOREIGN KEY(user_id) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT ui_event_session_id_fkey FOREIGN KEY(session_id) REFERENCES stowmesh.work_session (id)
+);
+
+CREATE INDEX ui_event_time ON stowmesh.ui_event (occurred_at);
+
+CREATE INDEX ui_event_user ON stowmesh.ui_event (user_id, occurred_at) WHERE user_id IS NOT NULL;
+
 CREATE TABLE stowmesh.inbound_line (
     id BIGINT GENERATED ALWAYS AS IDENTITY (START WITH 1),
     order_id BIGINT NOT NULL,

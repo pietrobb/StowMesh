@@ -742,6 +742,36 @@ CREATE TABLE stowmesh.event_log (
 )
 GO
 
+-- záznam ovládania aplikácie (obrazovky, skeny, ťuknutia, odpovede servera) — podklad na zlepšenie obrazoviek;
+-- (device_id, run_id, seq) = poradie v jednom behu aplikácie, opakované odoslanie dávky sa zapíše raz
+CREATE TABLE stowmesh.ui_event (
+    id BIGINT NOT NULL IDENTITY(1,1),
+    device_id INTEGER NOT NULL,
+    user_id INTEGER NULL,
+    session_id BIGINT NULL,
+    run_id NVARCHAR(32) NOT NULL,
+    seq INTEGER NOT NULL CONSTRAINT ui_event_seq_check CHECK (seq >= 0),
+    occurred_at DATETIMEOFFSET NOT NULL,
+    received_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+    clock_skew_ms BIGINT NOT NULL,
+    screen NVARCHAR(60) NULL,
+    kind NVARCHAR(20) NOT NULL CONSTRAINT ui_event_kind_check CHECK (kind IN ('app', 'screen', 'back', 'tap', 'scan', 'api', 'error', 'msg')),
+    payload NVARCHAR(max) NOT NULL DEFAULT '{}',
+    CONSTRAINT ui_event_pkey PRIMARY KEY (id),
+    CONSTRAINT ui_event_device_id_run_id_seq_key UNIQUE (device_id, run_id, seq),
+    CONSTRAINT ui_event_payload_json CHECK (ISJSON(payload) = 1),
+    CONSTRAINT ui_event_device_id_fkey FOREIGN KEY(device_id) REFERENCES stowmesh.device (id),
+    CONSTRAINT ui_event_user_id_fkey FOREIGN KEY(user_id) REFERENCES stowmesh.app_user (id),
+    CONSTRAINT ui_event_session_id_fkey FOREIGN KEY(session_id) REFERENCES stowmesh.work_session (id)
+)
+GO
+
+CREATE INDEX ui_event_time ON stowmesh.ui_event (occurred_at)
+GO
+
+CREATE INDEX ui_event_user ON stowmesh.ui_event (user_id, occurred_at) WHERE user_id IS NOT NULL
+GO
+
 CREATE TABLE stowmesh.inbound_line (
     id BIGINT NOT NULL IDENTITY(1,1),
     order_id BIGINT NOT NULL,

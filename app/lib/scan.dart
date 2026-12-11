@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'ui_log.dart';
+
 /// Where a scanned code came from. The work screens treat all of them the same, only a code typed by hand
 /// is reported to the server as manual entry.
 enum ScanSource { device, keyboard, camera, manual }
@@ -57,6 +59,7 @@ class ScanHub {
     final code = cleanScan(s.code);
     if (code.isEmpty) return;
     if (s.source == ScanSource.device || s.source == ScanSource.keyboard) hasScanner.value = true;
+    uiLog.scan(code, s.source.name, s.type);
     _c.add(Scan(code, s.source, s.type));
   }
 

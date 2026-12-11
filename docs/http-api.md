@@ -29,6 +29,13 @@ Every request carries `Authorization: Bearer <token>`. There are three kinds of 
 - `python -m stowmesh.api device RF-07 --server https://wms.example.com` also prints a **connection code**
   (`stowmesh://connect?server=…&token=…`) to show as a QR code; the app scans it on first start.
 - Tokens are stored only as hashes.
+- **Record of the app use** (only with `STOWMESH_UI_EVENTS=1`; `GET /v1/auth/me` says `"ui_events": true`): the app
+  sends `POST /v1/ui-events {"sent": ms, "events": [{"r": run, "n": seq, "t": ms, "w": session_id, "s": screen,
+  "k": kind, "d": {…}}]}` with a device or session token — screens, taps, scans, back, messages shown and every
+  server call with its duration, at most 500 per batch. A batch sent again is written once (`device`, `r`, `n`);
+  the time is corrected by the device clock offset; the person comes from `w` if that session belongs to the device.
+  With the setting off the answer is `{"enabled": false}` and the app deletes what it waited to send. The PIN and
+  connection codes are never recorded. `python tools/ui_timeline.py` prints the timeline and where the work stalls.
 
 ## 2. Roles
 

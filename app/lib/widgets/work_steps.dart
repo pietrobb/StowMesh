@@ -7,6 +7,7 @@ import '../scan.dart';
 import '../steps.dart';
 import '../strings.dart';
 import '../theme/stow_theme.dart';
+import '../ui_log.dart';
 
 /// Common part of the work screens: busy state, error/info banner, sending a step with "Retry" after a lost
 /// answer (same step id, so the server writes it once), yes/no questions.
@@ -35,6 +36,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
 
   void ok([String? text]) {
     HapticFeedback.lightImpact();
+    if (text != null) uiLog.message('ok', text);
     setState(() {
       error = null;
       info = text;
@@ -45,6 +47,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// The step went through, but the person should notice something (orange).
   void warn(String text) {
     HapticFeedback.mediumImpact();
+    uiLog.message('warn', text);
     setState(() {
       error = null;
       info = text;

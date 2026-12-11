@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'ui_log.dart';
+
 /// Error from the server ({"error": code, "message": text}) or from the network (status 0).
 class ApiException implements Exception {
   ApiException(this.status, this.code, this.message, [this.data]);
@@ -52,14 +54,20 @@ class ApiClient {
     return Uri.parse('$baseUrl$path').replace(queryParameters: q.isEmpty ? null : q);
   }
 
-  Future<Map<String, dynamic>> get(String path, {required String token, Map<String, Object?>? query}) =>
-      _send(() => _http.get(uri(path, query), headers: _headers(token)));
+  Future<Map<String, dynamic>> get(String path, {required String token, Map<String, Object?>? query}) {
+    final u = uri(path, query);
+    return _send('GET', u, null, () => _http.get(u, headers: _headers(token)));
+  }
 
-  Future<Map<String, dynamic>> post(String path, {required String token, Map<String, Object?>? body}) =>
-      _send(() => _http.post(uri(path), headers: _headers(token), body: jsonEncode(body ?? const {})));
+  Future<Map<String, dynamic>> post(String path, {required String token, Map<String, Object?>? body}) {
+    final u = uri(path);
+    return _send('POST', u, body, () => _http.post(u, headers: _headers(token), body: jsonEncode(body ?? const {})));
+  }
 
-  Future<Map<String, dynamic>> put(String path, {required String token, Map<String, Object?>? body}) =>
-      _send(() => _http.put(uri(path), headers: _headers(token), body: jsonEncode(body ?? const {})));
+  Future<Map<String, dynamic>> put(String path, {required String token, Map<String, Object?>? body}) {
+    final u = uri(path);
+    return _send('PUT', u, body, () => _http.put(u, headers: _headers(token), body: jsonEncode(body ?? const {})));
+  }
 
   Map<String, String> _headers(String token) => {
         'Authorization': 'Bearer $token',
@@ -67,7 +75,20 @@ class ApiClient {
         'Accept': 'application/json',
       };
 
-  Future<Map<String, dynamic>> _send(Future<http.Response> Function() call) async {
+  /// Every call goes to the record of the app use ([uiLog]) with its time and result.
+  Future<Map<String, dynamic>> _send(String method, Uri u, Object? body, Future<http.Response> Function() call) async {
+    final watch = Stopwatch()..start();
+    try {
+      final (status, r) = await _call(call);
+      uiLog.api(method, u, body, status, watch.elapsedMilliseconds);
+      return r;
+    } on ApiException catch (e) {
+      uiLog.api(method, u, body, e.status, watch.elapsedMilliseconds, e);
+      rethrow;
+    }
+  }
+
+  Future<(int, Map<String, dynamic>)> _call(Future<http.Response> Function() call) async {
     final http.Response r;
     try {
       r = await call().timeout(timeout);
@@ -83,7 +104,7 @@ class ApiClient {
       body = null;
     }
     if (r.statusCode >= 200 && r.statusCode < 300 && body is Map<String, dynamic>) {
-      return body;
+      return (r.statusCode, body);
     }
     if (body is Map<String, dynamic> && body['error'] is String) {
       throw ApiException(r.statusCode, body['error'] as String, '${body['message'] ?? ''}',

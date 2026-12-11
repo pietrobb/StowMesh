@@ -374,7 +374,8 @@ def me(request: Request, who: Principal = Depends(principal)):
     from .commands import allowed_commands
     out = {"device_id": who.device_id, "user_id": who.user_id, "session_id": who.session_id,
            "erp_system_id": who.erp_system_id,
-           "roles": sorted(who.roles), "commands": allowed_commands(who.roles) if who.user_id else []}
+           "roles": sorted(who.roles), "commands": allowed_commands(who.roles) if who.user_id else [],
+           "ui_events": bool(getattr(request.app.state, "ui_events", False))}   # aplikácia zapisuje svoje ovládanie
     if who.user_id is not None:
         with request.app.state.db.connect() as c:
             u = c.one(f"SELECT login, display_name, lang FROM {S}.app_user WHERE id = %(u)s", {"u": who.user_id})

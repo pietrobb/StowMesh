@@ -4,6 +4,7 @@ import 'api.dart';
 import 'scan.dart';
 import 'session.dart';
 import 'strings.dart';
+import 'ui_log.dart';
 
 /// Session and texts for every screen: App.of(context).
 class App extends InheritedNotifier<Session> {
@@ -21,6 +22,12 @@ class App extends InheritedNotifier<Session> {
 /// Text of an error for the person on the floor. The server's own message is more exact (it names the place, the
 /// quantity …) but it is written in the server language; other languages get the translation of the error code.
 String errorText(T t, Object e) {
+  final text = _errorText(t, e);
+  uiLog.error(text, e is ApiException ? e.code : null); // every error the person sees, in the record of the app use
+  return text;
+}
+
+String _errorText(T t, Object e) {
   if (e is ApiException) {
     if (e.code == 'insecure_http') return t('err.insecure_http');
     if (e.isNetwork || (e.isUnanswered && e.code.startsWith('http_'))) return t('err.network'); // proxy 502/504

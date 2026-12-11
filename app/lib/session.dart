@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'api.dart';
+import 'ui_log.dart';
 
 /// Key-value storage for the server address and tokens (secure storage on the device, memory in tests).
 abstract class Store {
@@ -57,7 +58,16 @@ class Session extends ChangeNotifier {
       this.idleLimit = const Duration(minutes: 30), // until the server says otherwise
       DateTime Function()? clock})
       : _clientFactory = clientFactory ?? ((s) => ApiClient(s)),
-        _clock = clock ?? DateTime.now;
+        _clock = clock ?? DateTime.now {
+    uiLog.sender = _sendUiEvents;
+  }
+
+  /// A batch of the record of the app use: with the session token, before login with the device token.
+  Future<Map<String, dynamic>?> _sendUiEvents(Map<String, Object?> body) async {
+    final client = api, token = _sessionToken ?? _deviceToken;
+    if (client == null || token == null) return null;
+    return client.post('/v1/ui-events', token: token, body: body);
+  }
 
   final Store store;
   final ApiClient Function(String server) _clientFactory;
@@ -216,6 +226,8 @@ class Session extends ChangeNotifier {
     user = User.fromJson({...(me['user'] as Map<String, dynamic>), 'id': me['user_id']});
     roles = {for (final r in me['roles'] as List) r as String};
     commands = {for (final c in me['commands'] as List) c as String};
+    uiLog.sessionId = me['session_id'] as int?;
+    if (me['ui_events'] is bool) uiLog.setEnabled(me['ui_events'] as bool); // the server decides about the record
   }
 
   Future<void> _dropSession() async {
@@ -223,6 +235,7 @@ class Session extends ChangeNotifier {
     user = null;
     roles = {};
     commands = {};
+    uiLog.sessionId = null;
     await store.write('session_token', null);
   }
 

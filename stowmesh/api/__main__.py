@@ -4,7 +4,8 @@ Pripojenie k databáze z premenných prostredia:
     STOWMESH_DB_DIALECT (postgresql | mssql), STOWMESH_DB_HOST, STOWMESH_DB_PORT, STOWMESH_DB_USER,
     STOWMESH_DB_PASSWORD, STOWMESH_DB_NAME, voliteľne STOWMESH_POOL_SIZE (20), STOWMESH_SESSION_HOURS (24),
     STOWMESH_TICK_SECONDS (60; plánovač v procese API, 0 = vypnutý),
-    STOWMESH_IDLE_MINUTES (30; relácia bez požiadavky dlhšie vyprší, 0 = iba STOWMESH_SESSION_HOURS)
+    STOWMESH_IDLE_MINUTES (30; relácia bez požiadavky dlhšie vyprší, 0 = iba STOWMESH_SESSION_HOURS),
+    STOWMESH_UI_EVENTS (0; 1 = zapisuje záznam ovládania aplikácie, ui_event — ľudia o tom musia vedieť)
 
     python -m stowmesh.api serve --host 127.0.0.1 --port 8080   # za reverznou proxy s TLS
     python -m stowmesh.api serve --docs                       # aj popis API (/docs, /openapi.json) — vývoj, skúšky

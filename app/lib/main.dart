@@ -9,11 +9,16 @@ import 'screens/login.dart';
 import 'session.dart';
 import 'strings.dart';
 import 'theme/stow_theme.dart';
+import 'ui_log.dart';
 
-void main() {
-  final session = Session(SecureStore());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final store = SecureStore();
+  await uiLog.open(store);
+  final session = Session(store);
   final scanner = ScanHub();
   runApp(StowmeshApp(session: session, scanner: scanner));
+  uiLog.attach();
   scanner.start();
   session.start();
 }
@@ -59,6 +64,7 @@ class _StowmeshAppState extends State<StowmeshApp> with WidgetsBindingObserver {
     if (session.stage != _stage) {
       _stage = session.stage;
       _nav.currentState?.popUntil((r) => r.isFirst);
+      uiLog.screenChanged('stage'); // the home page itself changed (connect, login, menu)
     }
   }
 
@@ -75,6 +81,7 @@ class _StowmeshAppState extends State<StowmeshApp> with WidgetsBindingObserver {
           scanner: widget.scanner,
           child: MaterialApp(
             navigatorKey: _nav,
+            navigatorObservers: [uiLog.observer],
             title: 'Stowmesh',
             debugShowCheckedModeBanner: false,
             locale: Locale(t.lang),   // dialogs, date picker, text direction in the same language as the app
@@ -83,9 +90,9 @@ class _StowmeshAppState extends State<StowmeshApp> with WidgetsBindingObserver {
             theme: StowTheme.light(),
             darkTheme: StowTheme.dark(),
             themeMode: ThemeMode.light, // the light theme has the highest contrast under warehouse lamps
-            builder: (context, child) => MediaQuery.sizeOf(context).width < 380   // Zebra reader: smaller big type
+            builder: (context, child) => uiLog.wrap(MediaQuery.sizeOf(context).width < 380   // Zebra: smaller big type
                 ? Theme(data: StowTheme.compact(Theme.of(context)), child: child!)
-                : child!,
+                : child!),
             home: switch (session.stage) {
               Stage.starting => const Scaffold(body: Center(child: CircularProgressIndicator())),
               Stage.disconnected => const ConnectScreen(),

@@ -102,6 +102,7 @@ Environment:
 | `STOWMESH_IDLE_MINUTES` | a session ends after this many minutes without a request (30); `0` = only `STOWMESH_SESSION_HOURS` |
 | `STOWMESH_SQL_LOG` | `1` logs every SQL statement |
 | `STOWMESH_TICK_SECONDS` | interval of the built-in scheduler (60); `0` turns it off, otherwise at least `1` |
+| `STOWMESH_UI_EVENTS` | `1` records how the scanner app is used (screens, scans, taps, errors, server times) in `ui_event`; `0` (default) records nothing. Tell the people using the devices before turning it on |
 
 ```
 python -m stowmesh.api pin jane                               # set a PIN (asked twice)

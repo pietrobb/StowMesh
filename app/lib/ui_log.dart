@@ -1,0 +1,448 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'api.dart';
+import 'session.dart';
+
+/// The one record of this app run: the API client, the scanner input, error texts and the screens write here.
+final uiLog = UiLog();
+
+/// Record of how the app is used: screens, taps, scans, back, messages shown and every server call with its time.
+/// It shows where the work gets stuck (long pauses, wrong scans, going back, slow answers) and lets the work be
+/// replayed. Events wait in a file on the device and go to the server in batches — right after another server call
+/// (the connection is open anyway), at the latest every [period] and when the app goes to the background.
+/// The server decides: without its consent (`ui_events` in /v1/auth/me) nothing is sent, and when it says no, the
+/// waiting events are deleted and nothing more is recorded. PIN and connect codes are never recorded.
+class UiLog with WidgetsBindingObserver {
+  UiLog({DateTime Function()? clock, Random? random})
+      : _clock = clock ?? DateTime.now,
+        run = _hex(random ?? Random.secure(), 16);
+
+  static String _hex(Random r, int n) => [for (var i = 0; i < n; i++) r.nextInt(16).toRadixString(16)].join();
+
+  final DateTime Function() _clock;
+
+  /// This app run; with [_seq] the server writes every event once even when a batch is sent again.
+  final String run;
+  int _seq = 0;
+
+  /// Session of the logged-in person (null = nobody); the server gives the events to the person by it.
+  int? sessionId;
+
+  /// null = the server has not said yet (events are kept, not sent), true = send, false = do not record.
+  bool? enabled;
+
+  /// Sends one batch; null = not connected. Set by [Session].
+  Future<Map<String, dynamic>?> Function(Map<String, Object?> body)? sender;
+
+  final queue = <Map<String, Object?>>[];
+  static const maxQueue = 20000; // a week without network on a busy reader; older events are dropped
+  static const batch = 300;
+  static const gap = Duration(seconds: 2); // at least this long between two batches
+  static const period = Duration(seconds: 60);
+  static const _secret = {'ConnectScreen'}; // codes scanned here carry the device token
+
+  Store? _store;
+  File? _file;
+  Future<void> _io = Future.value();
+  bool _sending = false;
+  DateTime _last = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _soon, _tick;
+  String? _screen;
+  Offset? _downAt;
+  DateTime? _downTime;
+
+  late final observer = UiRouteObserver(this);
+
+  int get _now => _clock().toUtc().millisecondsSinceEpoch;
+
+  /// Loads the consent and the events not yet sent (previous runs). Without a file system (tests) only memory.
+  Future<void> open(Store store, {Directory? dir}) async {
+    _store = store;
+    final flag = await store.read('ui_events');
+    if (flag != null) enabled = flag == '1';
+    try {
+      final d = dir ?? await getApplicationSupportDirectory();
+      _file = File('${d.path}/ui_events.jsonl');
+      if (enabled == false) {
+        if (_file!.existsSync()) await _file!.delete();
+        return;
+      }
+      if (_file!.existsSync()) {
+        final old = <Map<String, Object?>>[];
+        for (final line in await _file!.readAsLines()) {
+          try {
+            old.add((jsonDecode(line) as Map).cast<String, Object?>());
+          } on Object {
+            // a line cut off when the app was killed
+          }
+        }
+        queue.insertAll(0, old);
+        _trim();
+      }
+    } on Object {
+      _file = null;
+    }
+  }
+
+  /// Starts watching the app (back key, background) and the timer; call once after runApp.
+  void attach() {
+    // after the first frame: then this observer is asked about the back key before the navigator handles it
+    WidgetsBinding.instance.addPostFrameCallback((_) => WidgetsBinding.instance.addObserver(this));
+    _tick ??= Timer.periodic(period, (_) => flush());
+    add('app', {'what': 'start'});
+  }
+
+  void add(String kind, [Map<String, Object?> data = const {}, String? screen]) {
+    if (enabled == false) return;
+    final e = <String, Object?>{
+      'r': run,
+      'n': _seq++,
+      't': _now,
+      if (sessionId != null) 'w': sessionId,
+      's': _clip(screen ?? currentScreen(), 60),
+      'k': kind,
+      'd': _data(data),
+    };
+    queue.add(e);
+    _trim();
+    _append(e);
+  }
+
+  void _trim() {
+    if (queue.length > maxQueue) queue.removeRange(0, queue.length - maxQueue);
+  }
+
+  static String? _clip(String? s, int n) => s == null || s.length <= n ? s : '${s.substring(0, n - 1)}…';
+
+  /// Details of one event: long texts cut, the whole under the server limit (2 000 characters).
+  static Map<String, Object?> _data(Map<String, Object?> d) {
+    final out = {for (final e in d.entries) if (e.value != null) e.key: e.value is String ? _clip(e.value as String, 400) : e.value};
+    if (jsonEncode(out).length > 1800) out.remove('body');
+    return jsonEncode(out).length > 1800 ? {'cut': true} : out;
+  }
+
+  /// File writes one after another, in the order of the events; a failed write only loses the copy on disk.
+  void _write(Future<void> Function(File f) io) {
+    final f = _file;
+    if (f == null) return;
+    _io = _io.then((_) async {
+      try {
+        await io(f);
+      } on Object {
+        // full or read-only storage: the events stay in memory
+      }
+    });
+  }
+
+  void _append(Map<String, Object?> e) {
+    final line = '${jsonEncode(e)}\n';
+    _write((f) => f.writeAsString(line, mode: FileMode.append));
+  }
+
+  void _rewrite() {
+    final text = queue.map((e) => '${jsonEncode(e)}\n').join();
+    _write((f) async {
+      if (text.isNotEmpty) {
+        await f.writeAsString(text);
+      } else if (f.existsSync()) {
+        await f.delete();
+      }
+    });
+  }
+
+  /// The server's answer whether to record (from /v1/auth/me or a batch).
+  void setEnabled(bool on) {
+    if (enabled == on) return;
+    enabled = on;
+    _store?.write('ui_events', on ? '1' : '0');
+    if (!on) {
+      queue.clear();
+      _rewrite();
+    } else {
+      nudge();
+    }
+  }
+
+  /// A server call just went through: send the waiting events now, while the connection is open.
+  void nudge() {
+    if (enabled != true || queue.isEmpty || _sending || (_soon?.isActive ?? false)) return;
+    final wait = gap - _clock().difference(_last);
+    _soon = Timer(wait.isNegative ? Duration.zero : wait, flush);
+  }
+
+  Future<void> flush() async {
+    final send = sender;
+    if (_sending || enabled != true || queue.isEmpty || send == null) return;
+    _sending = true;
+    _last = _clock();
+    final part = queue.take(batch).toList();
+    try {
+      final r = await send({'sent': _now, 'events': part});
+      if (r == null) return;
+      if (r['enabled'] == false) {
+        setEnabled(false);
+        return;
+      }
+      _drop(part);
+    } on ApiException catch (e) {
+      if (e.status == 404) {
+        setEnabled(false); // a server without the record
+      } else if (e.status == 400 || e.status == 413 || e.status == 422) {
+        _drop(part); // the server will never take this batch: do not block the ones after it
+      }
+    } finally {
+      _sending = false;
+    }
+    if (queue.isNotEmpty) nudge();
+  }
+
+  void _drop(List<Map<String, Object?>> part) {
+    final sent = Set<Map<String, Object?>>.identity()..addAll(part);
+    queue.removeWhere(sent.contains);
+    _rewrite();
+  }
+
+  // ---------------------------------------------------------------- what is recorded
+
+  /// A code from any scanner; codes on the connect screen (device token) only by length.
+  void scan(String code, String source, String? symbology) {
+    final screen = currentScreen();
+    final secret = _secret.contains(screen) || code.toLowerCase().startsWith('stowmesh:');
+    add('scan', {'code': secret ? '[${code.length}]' : code, 'source': source, 'sym': symbology}, screen);
+  }
+
+  /// One server call. The login body only with the login (never the PIN).
+  void api(String method, Uri uri, Object? body, int status, int ms, [ApiException? error]) {
+    if (uri.path.endsWith('/v1/ui-events')) return;
+    Object? sent = body;
+    if (uri.path.endsWith('/v1/auth/login') && body is Map) sent = {'login': body['login']};
+    add('api', {
+      'm': method,
+      'p': uri.path,
+      if (uri.query.isNotEmpty) 'q': uri.query,
+      'st': status,
+      'ms': ms,
+      if (error != null) 'err': error.code,
+      if (error != null && error.message.isNotEmpty) 'msg': _clip(error.message, 200),
+      if (sent is Map && sent.isNotEmpty) 'body': _clip(jsonEncode(sent), 600),
+    });
+    if (error == null) nudge();
+  }
+
+  void error(String text, [String? code]) => add('error', {'text': text, 'code': code});
+
+  void message(String level, String text) => add('msg', {'level': level, 'text': text});
+
+  /// The screen on top: the first widget named …Screen in the top page; a dialog or sheet over it adds ":dialog".
+  String? currentScreen() {
+    final stack = observer.stack;
+    var dialog = false;
+    for (final r in stack.reversed) {
+      if (r is PopupRoute) {
+        dialog = true;
+        continue;
+      }
+      final name = r is ModalRoute ? _screenIn(r.subtreeContext) : null;
+      final s = name ?? r.settings.name ?? r.runtimeType.toString();
+      return dialog ? '$s:dialog' : s;
+    }
+    return _screen;
+  }
+
+  static String? _screenIn(BuildContext? context) {
+    if (context is! Element) return null;
+    final todo = <Element>[context];
+    for (var i = 0; i < todo.length && i < 400; i++) {
+      final name = todo[i].widget.runtimeType.toString();
+      if (name.endsWith('Screen')) return name;
+      todo[i].visitChildElements(todo.add);
+    }
+    return null;
+  }
+
+  /// After a page or dialog came or left (or the home page changed): one "screen" event when the name changed.
+  void screenChanged(String how) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final to = currentScreen();
+      if (to == _screen) return;
+      add('screen', {'from': _screen, 'to': to, 'how': how}, to);
+      _screen = to;
+    });
+  }
+
+  // ---------------------------------------------------------------- taps
+
+  /// Wraps the whole app: every tap is recorded with the button (type, key, text) under the finger.
+  Widget wrap(Widget child) => Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (e) {
+          _downAt = e.position;
+          _downTime = _clock();
+        },
+        onPointerUp: (e) {
+          final at = _downAt, t0 = _downTime;
+          _downAt = null;
+          if (at == null || (e.position - at).distance > 24) return; // a scroll or swipe, not a tap
+          final hold = t0 == null ? 0 : _clock().difference(t0).inMilliseconds;
+          add('tap', {
+            ...?describeAt(e.position, e.viewId),
+            'x': e.position.dx.round(),
+            'y': e.position.dy.round(),
+            if (hold >= 500) 'hold': hold,
+          });
+        },
+        child: child,
+      );
+
+  static bool _named(Widget w) =>
+      w is ButtonStyleButton ||
+      w is IconButton ||
+      w is FloatingActionButton ||
+      w is ListTile ||
+      w is CheckboxListTile ||
+      w is Checkbox ||
+      w is Radio ||
+      w is Switch ||
+      w is RawChip ||
+      w is ChoiceChip ||
+      w is FilterChip ||
+      w is SegmentedButton ||
+      w is TextField ||
+      w is DropdownButton ||
+      w is PopupMenuButton ||
+      w is Tab;
+
+  static final _visible = RegExp(r'[\p{L}\p{N}]', unicode: true);
+
+  static bool _tappable(Widget w) => w is InkWell || w is InkResponse || w is GestureDetector;
+
+  /// What is under the finger: the innermost button-like widget on the hit path, otherwise the innermost tappable.
+  static Map<String, Object?>? describeAt(Offset position, int viewId) {
+    final root = WidgetsBinding.instance.rootElement;
+    if (root == null) return null;
+    final result = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(result, position, viewId);
+    // some render objects pass the hit test on without being in it (FractionalTranslation of a page transition):
+    // the path is every hit object with all its render parents
+    final hit = <RenderObject>{};
+    for (final e in result.path) {
+      for (var ro = e.target is RenderObject ? e.target as RenderObject : null; ro != null && hit.add(ro); ro = ro.parent) {}
+    }
+    Element? named, tappable;
+    void visit(Element el) {
+      final w = el.widget;
+      // the innermost named one (an IconButton in a ListTile), but not a private part of one (_IconButtonM3)
+      if (_named(w) && (named == null || !w.runtimeType.toString().startsWith('_'))) named = el;
+      if (_tappable(w)) tappable = el;
+      el.visitChildElements((c) {
+        final ro = c.renderObject;
+        if (ro != null && hit.contains(ro)) visit(c);
+      });
+    }
+
+    visit(root);
+    final el = named ?? tappable;
+    if (el == null) return null;
+    final w = el.widget;
+    final key = _key(el);
+    final text = w is TextField ? (w.decoration?.labelText ?? w.decoration?.hintText) : _text(el);
+    final tip = w is IconButton ? w.tooltip : null;
+    return {
+      'w': w.runtimeType.toString(),
+      'key': ?key,
+      if (text != null && text.isNotEmpty) 'label': _clip(text, 80),
+      'tip': ?tip,
+    };
+  }
+
+  /// The string key of the widget or of one of its two parents (the app keys its buttons, e.g. "ask.yes").
+  static String? _key(Element el) {
+    String? found;
+    if (el.widget.key case ValueKey<String>(:final value)) return value;
+    var depth = 0;
+    el.visitAncestorElements((a) {
+      if (a.widget.key case ValueKey<String>(:final value)) {
+        found = value;
+        return false;
+      }
+      return ++depth < 2;
+    });
+    return found;
+  }
+
+  static String? _text(Element el) {
+    final parts = <String>[];
+    void visit(Element e) {
+      if (parts.length >= 4) return;
+      final w = e.widget;
+      if (w is Text) {
+        parts.add(w.data ?? w.textSpan?.toPlainText() ?? '');
+        return;
+      }
+      if (w is RichText) {
+        parts.add(w.text.toPlainText());
+        return;
+      }
+      if (w is Icon && w.icon != null) parts.add('icon:${w.icon!.codePoint.toRadixString(16)}');
+      e.visitChildElements(visit);
+    }
+
+    visit(el);
+    return parts.where(_visible.hasMatch).join(' | ');
+  }
+
+  // ---------------------------------------------------------------- app state
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.resumed) add('app', {'what': state.name});
+    if (state == AppLifecycleState.paused) flush();
+  }
+
+  @override
+  Future<bool> didPopRoute() async {
+    add('back'); // the system back key; the navigator then closes the page
+    return false;
+  }
+}
+
+/// Pages and dialogs on the navigator, for the screen name of every event.
+class UiRouteObserver extends NavigatorObserver {
+  UiRouteObserver(this.log);
+
+  final UiLog log;
+  final stack = <Route<dynamic>>[];
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    stack.add(route);
+    log.screenChanged('push');
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    stack.remove(route);
+    log.screenChanged('pop');
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    stack.remove(route);
+    log.screenChanged('remove');
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    final i = oldRoute == null ? -1 : stack.indexOf(oldRoute);
+    if (newRoute != null) i < 0 ? stack.add(newRoute) : stack[i] = newRoute;
+    if (i >= 0 && newRoute == null) stack.removeAt(i);
+    log.screenChanged('replace');
+  }
+}

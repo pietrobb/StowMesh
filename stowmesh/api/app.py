@@ -16,6 +16,7 @@ from fastapi import FastAPI, Request
 
 from ..scheduler import Scheduler
 from . import auth, commands, documents, erp, errors, history, loans, reads, waves, work
+from . import ui_events as ui_log
 
 log = logging.getLogger("stowmesh.api")
 _PLAIN = re.compile(r"[0-9]+(?:\.[0-9]+)?")
@@ -50,18 +51,20 @@ def _env_number(name, value, default, kind=float, upper=None, least=0, zero=True
     return value
 
 
-def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_seconds=None):
+def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_seconds=None, ui_events=None):
     """docs=True: /docs, /redoc a /openapi.json (M22: predvolene vypnuté — server býva dostupný zvonka).
     idle_minutes > 0: relácia bez požiadavky dlhšie vyprší (M15: zdieľaná čítačka); session_hours = najdlhšia relácia.
     tick_seconds > 0: plánovač (wave_tick pre každý sklad) beží v procese API s týmto intervalom; bez neho vypnutý —
     s varovaním v logu. Parameter None = premenná prostredia STOWMESH_SESSION_HOURS (24), STOWMESH_IDLE_MINUTES
-    (30), STOWMESH_TICK_SECONDS (0) (U14, Y10: aj pri inom spúšťači ASGI než serve)."""
+    (30), STOWMESH_TICK_SECONDS (0) (U14, Y10: aj pri inom spúšťači ASGI než serve).
+    ui_events = 1: server zapisuje záznam ovládania aplikácie (ui_events.py); None = STOWMESH_UI_EVENTS (0)."""
     off = {} if docs else dict(docs_url=None, redoc_url=None, openapi_url=None)
     # Q7: relácia aspoň 1 min (kratšia by vypršala hneď po prihlásení), plánovač 0 (vypnutý) alebo aspoň 1 s
     session_hours = _env_number("STOWMESH_SESSION_HOURS", session_hours, 24, upper=24 * 366, least=1 / 60, zero=False)
     idle_minutes = _env_number("STOWMESH_IDLE_MINUTES", idle_minutes, 30, kind=int, upper=60 * 24 * 366)
     tick_source = "STOWMESH_TICK_SECONDS" if tick_seconds is None else "tick_seconds"     # H4: varovanie menuje zdroj
     tick_seconds = _env_number("STOWMESH_TICK_SECONDS", tick_seconds, 0, upper=86400, least=1)
+    ui_events = _env_number("STOWMESH_UI_EVENTS", None if ui_events is None else int(ui_events), 0, kind=int, upper=1)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -82,6 +85,7 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
     app.state.db = db
     app.state.session_hours = session_hours
     app.state.idle_minutes = idle_minutes
+    app.state.ui_events = ui_events == 1
     errors.install(app)
     app.add_middleware(errors.InputGuard)
     app.include_router(auth.router)
@@ -93,6 +97,7 @@ def create_app(db, *, session_hours=None, idle_minutes=None, docs=False, tick_se
     app.include_router(waves.router)
     app.include_router(history.router)
     app.include_router(erp.router)
+    app.include_router(ui_log.router)
 
     @app.middleware("http")
     async def access_log(request: Request, call_next):
