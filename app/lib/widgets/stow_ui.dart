@@ -65,14 +65,17 @@ class _WorkScaffoldState extends State<WorkScaffold> with SingleTickerProviderSt
     final c = context.stowColors;
     final w = widget;
     final bar = Theme.of(context).appBarTheme.foregroundColor ?? Theme.of(context).colorScheme.onSurface;
+    final small = isCompact(context);
     final scaffold = Scaffold(
       appBar: AppBar(
         title: w.docNo == null
             ? Text(w.title)
             : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(w.title,
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: bar.withValues(alpha: 0.8))),
-                Text(w.docNo!, style: const TextStyle(fontFamily: kStowMono, fontSize: 21, fontWeight: FontWeight.w700)),
+                    style: TextStyle(
+                        fontSize: small ? 11 : 13, fontWeight: FontWeight.w600, color: bar.withValues(alpha: 0.8))),
+                Text(w.docNo!,
+                    style: TextStyle(fontFamily: kStowMono, fontSize: small ? 17 : 21, fontWeight: FontWeight.w700)),
               ]),
         actions: [
           ...w.actions,
@@ -90,7 +93,7 @@ class _WorkScaffoldState extends State<WorkScaffold> with SingleTickerProviderSt
           ?w.strip,
           if (w.messages.isNotEmpty)
             ConstrainedBox(   // a long message scrolls; what to scan stays on the screen
-              constraints: BoxConstraints(maxHeight: box.maxHeight * 0.3),
+              constraints: BoxConstraints(maxHeight: box.maxHeight * (small ? 0.22 : 0.3)),
               child: SingleChildScrollView(child: Column(children: w.messages)),
             ),
           ?w.scanBar,
@@ -167,6 +170,7 @@ class _Footer extends StatelessWidget {
         }
         if (main == null && secondary.isEmpty) return const SizedBox.shrink();
         final cs = Theme.of(context).colorScheme;
+        final small = isCompact(context);
         return Material(
           color: cs.surfaceContainerLowest,
           child: DecoratedBox(
@@ -174,10 +178,10 @@ class _Footer extends StatelessWidget {
             child: SafeArea(
               top: false,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                padding: small ? const EdgeInsets.fromLTRB(10, 6, 10, 8) : const EdgeInsets.fromLTRB(16, 12, 16, 16),
                 child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  if (secondary.isNotEmpty) _secondaryRow(),
-                  if (secondary.isNotEmpty && main != null) const SizedBox(height: StowSizes.gapPrimary),
+                  if (secondary.isNotEmpty) _secondaryRow(small),
+                  if (secondary.isNotEmpty && main != null) SizedBox(height: small ? 6 : StowSizes.gapPrimary),
                   ?main,
                 ]),
               ),
@@ -188,11 +192,11 @@ class _Footer extends StatelessWidget {
     );
   }
 
-  Widget _secondaryRow() {
+  Widget _secondaryRow(bool small) {
     if (secondary.length == 1) return secondary.first;
     return Row(children: [
       for (var i = 0; i < secondary.length; i++) ...[
-        if (i > 0) const SizedBox(width: StowSizes.gapSecondary),
+        if (i > 0) SizedBox(width: small ? 6 : StowSizes.gapSecondary),
         Expanded(child: secondary[i]),
       ],
     ]);
@@ -211,12 +215,13 @@ class HeaderProgress extends StatelessWidget {
   Widget build(BuildContext context) {
     final ink = Theme.of(context).appBarTheme.foregroundColor ?? Theme.of(context).colorScheme.onSurface;
     final muted = ink.withValues(alpha: 0.8);
+    final small = isCompact(context);
     return Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
       Text.rich(TextSpan(children: [
-        TextSpan(text: '$done', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: ink)),
-        TextSpan(text: ' / $total', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: muted)),
-      ])),
-      Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: muted)),
+        TextSpan(text: '$done', style: TextStyle(fontSize: small ? 19 : 24, fontWeight: FontWeight.w900, color: ink)),
+        TextSpan(text: ' / $total', style: TextStyle(fontSize: small ? 14 : 16, fontWeight: FontWeight.w600, color: muted)),
+      ]), style: const TextStyle(height: 1.1)),
+      Text(label, style: TextStyle(fontSize: small ? 11 : 12, height: 1.1, fontWeight: FontWeight.w600, color: muted)),
     ]);
   }
 }
@@ -233,11 +238,12 @@ class InfoStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final small = isCompact(context);
     return Material(
       color: cs.surfaceContainerLowest,
       child: Container(
-        constraints: const BoxConstraints(minHeight: 64),
-        padding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+        constraints: BoxConstraints(minHeight: small ? 44 : 64),
+        padding: small ? const EdgeInsets.fromLTRB(10, 2, 8, 2) : const EdgeInsets.fromLTRB(16, 6, 12, 6),
         decoration: BoxDecoration(border: Border(bottom: BorderSide(color: cs.outlineVariant))),
         child: Row(children: [
           if (icon != null) ...[Icon(icon, size: 26, color: iconColor ?? cs.onSurfaceVariant), const SizedBox(width: 10)],
@@ -252,7 +258,7 @@ class InfoStrip extends StatelessWidget {
 /// Small button for the strip (Nový, Uzavrieť, Zmeniť).
 ButtonStyle get stripButton => OutlinedButton.styleFrom(
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      textStyle: const TextStyle(fontFamily: kStowSans, fontSize: 15, fontWeight: FontWeight.w600),
     );
 
 /// "MIESTO", "POČET" above a value.
@@ -278,7 +284,7 @@ class TaskCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Card(
         child: Padding(
-          padding: padding,
+          padding: isCompact(context) ? const EdgeInsets.fromLTRB(12, 10, 12, 10) : padding,
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
         ),
       );

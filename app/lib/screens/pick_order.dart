@@ -14,6 +14,11 @@ enum PickStage { parcel, place, item, qty, done }
 
 final _ssccRe = RegExp(r'^[0-9]{18}$');
 
+/// The server refused the place of a pick (goods not there, quarantine, tag needed…): scan the place again.
+const _placeRefused = {
+  'insufficient_stock', 'not_pickable', 'unknown_tag', 'wrong_item', 'empty_tag', 'tag_required', 'wrong_location',
+};
+
 /// Picking one order step by step: parcel label, then for every place in the walk order the place (or its tag),
 /// the item and the quantity. Each step goes to the server with its own step id; a step that did not get an
 /// answer is sent again with the same id, so it is never written twice.
@@ -40,6 +45,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   int _total = 0; // places of the document when the screen opened (for the progress)
   int _parcels = 0; // parcels closed here
   final _qty = TextEditingController();
+  bool _qtyTyped = false; // a digit was typed on the keypad (the first one replaces the proposal)
 
   PickRow? get _current => (_rows == null || _rows!.isEmpty) ? null : _rows!.first;
 
@@ -100,16 +106,50 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       case PickStage.place:
         _scanPlace(code.toUpperCase());
       case PickStage.item:
+      case PickStage.qty: // another item or place corrects the step before it
         _scanItem(code, scan.manual);
-      case PickStage.qty:
       case PickStage.done:
+        break;
+    }
+  }
+
+  /// Keypad: digits set the quantity, Enter confirms, ESC goes one step back.
+  @override
+  void onKey(PadKey key) {
+    if (blocked) return;
+    switch (key.kind) {
+      case PadKind.char when _stage == PickStage.qty && key.isDigit:
+        final text = _qtyTyped ? _qty.text : '';
+        _qtyTyped = true;
+        _qty.text = text + key.char!.replaceAll(',', '.');
+      case PadKind.backspace when _stage == PickStage.qty:
+        _qtyTyped = true;
+        final text = _qty.text;
+        _qty.text = text.isEmpty ? '' : text.substring(0, text.length - 1);
+      case PadKind.enter when _stage == PickStage.qty:
+        _confirm();
+      case PadKind.escape when _stage == PickStage.qty && _tagCode == null:
+        setState(() => _stage = PickStage.item);
+      case PadKind.escape when _stage == PickStage.qty || _stage == PickStage.item:
+        setState(_resetPlace);
+      default:
         break;
     }
   }
 
   @override
   Future<void> onRejected(ApiException e) async {
-    if (e.code == 'task_closed' || e.code == 'expired') await _load(); // expired: the task got another place
+    if (e.code == 'task_closed' || e.code == 'expired' || e.code == 'over_pick') {
+      await _load(); // expired: the task got another place; over_pick: the task changed meanwhile
+    } else if (_placeRefused.contains(e.code) && _stage == PickStage.qty && mounted) {
+      setState(_resetPlace); // the error stays; the picker scans the place again
+    } else if (e.code == 'bad_parcel' && mounted) {
+      setState(() {
+        _parcelId = null;
+        _sscc = null;
+        _resetPlace();
+      });
+    }
   }
 
   Future<void> _scanParcel(String code) async {
@@ -141,42 +181,56 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   }
 
   Future<void> _scanPlace(String code) async {
-    final row = _current!;
     if (tagRe.hasMatch(code)) {
-      _tagCode = code;
-      _locationId = null;
-      _manual = false;
-      _toQty(row);
-      ok();
+      _atTag(code);
       return;
     }
     await guard(() async {
-      final r = await withSession(
-          context, (s) => s.api!.get('/v1/locations', token: s.token, query: {'code': code}));
-      final rows = r['rows'] as List;
-      if (rows.isEmpty) {
+      final place = await _findPlace(code);
+      if (place == null) {
         fail(t('pick.unknown_place', {'code': code}));
         return;
       }
-      final place = rows.first as Map<String, dynamic>;
-      final found = place['code'] as String; // the server's code: the scan may differ in case or prefix
-      _locationId = place['location_id'] as int;
-      _tagCode = null;
-      _scannedPlace = found;
-      _stage = PickStage.item;
-      bool at(PickRow x) => found == x.placeCode || found == x.locationCode;
-      if (at(row)) {
-        ok();
-        return;
-      }
-      final other = _rows!.where(at).firstOrNull; // a place of another row: the picker went there first
-      if (other != null) {
-        _switchTo(other);
-        ok(t('pick.switched', {'sku': other.sku}));
-      } else {
-        warn(t('pick.other_place'));
-      }
+      _atPlace(place);
     });
+  }
+
+  Future<Map<String, dynamic>?> _findPlace(String code) async {
+    final r = await withSession(context, (s) => s.api!.get('/v1/locations', token: s.token, query: {'code': code}));
+    final rows = r['rows'] as List;
+    return rows.isEmpty ? null : rows.first as Map<String, dynamic>;
+  }
+
+  void _atTag(String code) {
+    _tagCode = code;
+    _locationId = null;
+    _scannedPlace = null;
+    _manual = false;
+    _toQty(_current!);
+    ok();
+  }
+
+  /// A place was scanned (in any step of the row): the row continues from the item.
+  void _atPlace(Map<String, dynamic> place) {
+    final row = _current!;
+    final found = place['code'] as String; // the server's code: the scan may differ in case or prefix
+    _locationId = place['location_id'] as int;
+    _tagCode = null;
+    _scannedPlace = found;
+    _manual = false;
+    _stage = PickStage.item;
+    bool at(PickRow x) => found == x.placeCode || found == x.locationCode;
+    if (at(row)) {
+      ok();
+      return;
+    }
+    final other = _rows!.where(at).firstOrNull; // a place of another row: the picker went there first
+    if (other != null) {
+      _switchTo(other);
+      ok(t('pick.switched', {'sku': other.sku}));
+    } else {
+      warn(t('pick.other_place'));
+    }
   }
 
   /// The picker takes another row of the document first: it goes to the top, the rest keeps the walk order.
@@ -187,10 +241,22 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       ..insert(0, row);
   }
 
+  /// The item — or a place / tag scanned instead (the picker corrects the place before the item).
   Future<void> _scanItem(String code, bool manual) async {
+    if (tagRe.hasMatch(code.toUpperCase())) {
+      _atTag(code.toUpperCase());
+      return;
+    }
     await guard(() async {
       final r = await withSession(context, (s) => s.api!.get('/v1/items', token: s.token, query: {'code': code}));
       final ids = {for (final x in r['rows'] as List) (x as Map<String, dynamic>)['item_id']};
+      if (ids.isEmpty) {
+        final place = await _findPlace(code.toUpperCase());
+        if (place != null && mounted) {
+          _atPlace(place);
+          return;
+        }
+      }
       var row = _current!;
       String? text;
       if (!ids.contains(row.itemId)) {
@@ -215,6 +281,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
 
   void _toQty(PickRow row) {
     _qty.text = row.qty;
+    _qtyTyped = false;
     _stage = PickStage.qty;
   }
 
@@ -273,7 +340,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       if (ask is Map<String, dynamic>) await _answer(ask, row);
       if (r['count_task'] != null) text = '$text. ${t('pick.count_task')}';
     }
-    if (!mounted) return;
+    if (!mounted || pending != null) return; // the answer to the question got lost: "Retry" stays on screen
     ok(text);
     await guard(_load);
     if (mounted && text != null && error == null) setState(() => info = text);
@@ -282,9 +349,10 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   /// Server asks after the pick whether the place is empty / how much is left (wrong answer = signal).
   Future<void> _answer(Map<String, dynamic> ask, PickRow row) async {
     final question = ask['question'] as String;
+    final place = _scannedPlace ?? row.placeCode; // the place the goods were taken from
     final text = question == 'empty'
-        ? t('ask.empty', {'place': row.placeCode})
-        : t('ask.remaining', {'place': row.placeCode, 'qty': formatQty('${ask['qty']}'), 'uom': row.uom});
+        ? t('ask.empty', {'place': place, 'sku': row.sku})
+        : t('ask.remaining', {'place': place, 'qty': formatQty('${ask['qty']}'), 'uom': row.uom, 'sku': row.sku});
     final yes = await askYesNo(text);
     if (yes == null || !mounted) return;
     await guard(() => run(WorkStep('answer_check',
@@ -361,14 +429,15 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       messages: messages(theme),
       scanBar: _scanBar(row),
       body: ListView(
-        padding: const EdgeInsets.all(StowSizes.screenPadding),
+        padding: EdgeInsets.all(isCompact(context) ? 6 : StowSizes.screenPadding),
         children: [
           if (working) _task(row),
           if (_stage == PickStage.done && rows != null) _done(),
         ],
       ),
       secondary: [
-        if (working && _stage != PickStage.parcel) ...[
+        // on a reader's small screen the quantity step keeps the room for the task; ESC / a scan goes back
+        if (working && _stage != PickStage.parcel && !(isCompact(context) && _stage == PickStage.qty)) ...[
           OutlinedButton.icon(
             key: const Key('pick.short'),
             onPressed: blocked ? null : _short,
@@ -423,17 +492,26 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
             key: const Key('pick.parcel'), style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: muted)),
       );
     }
+    final small = isCompact(context);
     return InfoStrip(
       icon: Icons.inventory_2,
       iconColor: c.package,
       actions: [
-        OutlinedButton.icon(
-          key: const Key('pick.new_parcel'),
-          style: stripButton,
-          onPressed: busy ? null : _newParcel,
-          icon: const Icon(Icons.add, size: 20),
-          label: Text(t('pick.new_btn')),
-        ),
+        if (small) // a reader's narrow screen: "+" alone, the end of the label code
+          IconButton.outlined(
+            key: const Key('pick.new_parcel'),
+            tooltip: t('pick.new_btn'),
+            onPressed: blocked ? null : _newParcel,
+            icon: const Icon(Icons.add),
+          )
+        else
+          OutlinedButton.icon(
+            key: const Key('pick.new_parcel'),
+            style: stripButton,
+            onPressed: blocked ? null : _newParcel,
+            icon: const Icon(Icons.add, size: 20),
+            label: Text(t('pick.new_btn')),
+          ),
         OutlinedButton.icon(
           key: const Key('pick.close_parcel_now'),
           style: stripButton,
@@ -444,7 +522,8 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       ],
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
         FieldLabel(t('pick.l.parcel')),
-        Text(_sscc!, key: const Key('pick.parcel'), overflow: TextOverflow.ellipsis, style: monoStyle(context, 17)),
+        Text(small && _sscc!.length > 8 ? '…${_sscc!.substring(_sscc!.length - 8)}' : _sscc!,
+            key: const Key('pick.parcel'), overflow: TextOverflow.ellipsis, style: monoStyle(context, small ? 15 : 17)),
       ]),
     );
   }
@@ -473,38 +552,48 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     ]);
     final placeCodes = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(row.placeCode, key: const Key('pick.place'), style: context.stowText.locationHero.copyWith(
-          fontSize: placeDone ? 40 : null, color: c.locationText)),
+          fontSize: placeDone ? (isCompact(context) ? 28 : 40) : null, color: c.locationText)),
       if (row.locationCode != row.placeCode) Text(row.locationCode, style: monoStyle(context, 18, c.locationText)),
     ]);
     final itemText = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(row.sku, style: monoStyle(context, _stage == PickStage.item ? 30 : 24, c.articleText)),
-      Text(row.itemName, style: const TextStyle(fontSize: 18, height: 1.25)),
+      Text(row.sku, key: const Key('pick.sku'),
+          style: monoStyle(context, (_stage == PickStage.item ? 30 : 24) * (isCompact(context) ? 0.8 : 1), c.articleText)),
+      Text(row.itemName, style: TextStyle(fontSize: isCompact(context) ? 15 : 18, height: 1.25)),
     ]);
+    // a reader's small screen: the scan bar says what to do, so no step bar; smaller codes
+    final small = isCompact(context);
     if (_stage == PickStage.qty) {
+      final mark = small ? 22.0 : 30.0;
       return TaskCard(children: [
         Row(children: [
-          Icon(otherPlace ? Icons.warning : Icons.check_circle, size: 30, color: otherPlace ? c.warn : c.done),
+          Icon(otherPlace ? Icons.warning : Icons.check_circle, size: mark, color: otherPlace ? c.warn : c.done),
           const SizedBox(width: 10),
-          Expanded(child: Text(_tagCode ?? _scannedPlace ?? row.placeCode, style: monoStyle(context, 36, c.locationText))),
+          Expanded(child: Text(_tagCode ?? _scannedPlace ?? row.placeCode,
+              style: monoStyle(context, small ? 24 : 36, c.locationText))),
         ]),
-        const SizedBox(height: 10),
+        SizedBox(height: small ? 4 : 10),
         Row(children: [
-          Icon(Icons.check_circle, size: 30, color: c.done),
+          Icon(Icons.check_circle, size: mark, color: c.done),
           const SizedBox(width: 10),
-          Expanded(child: Text.rich(TextSpan(children: [
-            TextSpan(text: row.sku, style: monoStyle(context, 20, c.articleText)),
+          Expanded(child: Text.rich(key: const Key('pick.sku'), TextSpan(children: [
+            TextSpan(text: row.sku, style: monoStyle(context, small ? 18 : 20, c.articleText)),
             TextSpan(text: '  ${row.itemName}'),
-          ]), style: const TextStyle(fontSize: 18))),
+          ]), maxLines: small ? 2 : null, overflow: small ? TextOverflow.ellipsis : null,
+              style: TextStyle(fontSize: small ? 15 : 18))),
         ]),
-        const Divider(height: 28),
-        FieldLabel(t('pick.qty_to_pick'), align: TextAlign.center),
-        const SizedBox(height: 8),
-        QtyField(controller: _qty, uom: row.uom, fieldKey: const Key('pick.qty')),
-        const SizedBox(height: 16),
-        steps,
-        if (_rows!.length > 1) ...[
+        Divider(height: small ? 14 : 28),
+        if (!small) ...[
+          FieldLabel(t('pick.qty_to_pick'), align: TextAlign.center),
           const SizedBox(height: 8),
-          Text(t('pick.left', {'n': _rows!.length}), style: Theme.of(context).textTheme.bodySmall),
+        ],
+        QtyField(controller: _qty, uom: row.uom, fieldKey: const Key('pick.qty'), small: small),
+        if (!small) ...[
+          const SizedBox(height: 16),
+          steps,
+          if (_rows!.length > 1) ...[
+            const SizedBox(height: 8),
+            Text(t('pick.left', {'n': _rows!.length}), style: Theme.of(context).textTheme.bodySmall),
+          ],
         ],
       ]);
     }
@@ -515,7 +604,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           const SizedBox(width: 10),
           Expanded(child: otherPlace
               ? Text.rich(TextSpan(children: [
-                  TextSpan(text: _scannedPlace, style: monoStyle(context, 36, c.locationText)),
+                  TextSpan(text: _scannedPlace, style: monoStyle(context, small ? 24 : 36, c.locationText)),
                   TextSpan(text: '  ${t('pick.instead', {'place': row.placeCode})}',
                       style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                 ]))
@@ -530,7 +619,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
             placeCodes,
           ]),
         ),
-      const SizedBox(height: 10),
+      SizedBox(height: small ? 4 : 10),
       ScanFocus(
         active: _stage == PickStage.item,
         color: c.article,
@@ -548,10 +637,12 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
           ]),
         ]),
       ),
-      const SizedBox(height: 14),
-      steps,
+      if (!small) ...[
+        const SizedBox(height: 14),
+        steps,
+      ],
       if (_rows!.length > 1) ...[
-        const SizedBox(height: 8),
+        SizedBox(height: small ? 4 : 8),
         Text(t('pick.left', {'n': _rows!.length}), style: Theme.of(context).textTheme.bodySmall),
       ],
     ]);

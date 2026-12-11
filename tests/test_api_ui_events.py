@@ -142,6 +142,15 @@ def test_timeline_tool(ui, tmp_path):
     assert "3BW05B1" in (tmp_path / "u.csv").read_text(encoding="utf-8-sig")
 
 
+def test_timeline_shows_app_fault_with_stack():
+    from tools import ui_timeline
+    text = ui_timeline.detail("error", {"text": "CRASH: Bad state: boom", "code": "crash", "where": "async",
+                                        "stack": "#0 PickOrderScreen.onScan\n#1 ScanHub.add"})
+    assert text.startswith("CRASH: Bad state: boom [async]")
+    assert text.splitlines()[1:] == [" " * 20 + "#0 PickOrderScreen.onScan", " " * 20 + "#1 ScanHub.add"]
+    assert ui_timeline.detail("error", {"text": "Iný artikel"}) == "Iný artikel"
+
+
 def test_large_batch(ui):
     r = ui.send(ui.rf1, [_ev("ee000001", n, code=f"C{n}") for n in range(500)])
     assert r.json()["accepted"] == 500

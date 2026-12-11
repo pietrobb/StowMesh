@@ -157,4 +157,29 @@ void main() {
     expect(scans[0]['code'], '4251475129659');
     expect(scans[1]['code'], '[40]');
   });
+
+  test('keypad keys and app faults are recorded; the fault with the top of the stack', () {
+    final log = UiLog();
+    log.key('5');
+    try {
+      throw StateError('boom');
+    } catch (e, s) {
+      log.crash(e, s, 'async');
+    }
+    expect(log.queue[0], containsPair('k', 'tap'));
+    expect(log.queue[0]['d'], {'w': 'key', 'label': '5'});
+    final d = log.queue[1]['d'] as Map;
+    expect(log.queue[1]['k'], 'error');
+    expect(d['code'], 'crash');
+    expect(d['text'], 'CRASH: Bad state: boom');
+    expect(d['where'], 'async');
+    expect(d['stack'], contains('ui_log_test.dart'));
+  });
+
+  test('a fault with a huge message still fits one event of the server (2000 characters)', () {
+    final log = UiLog();
+    log.crash(FlutterError('x' * 5000), StackTrace.fromString(List.filled(40, '#0 ${'y' * 300}').join('\n')),
+        'z' * 1000);
+    expect(jsonEncode(log.queue.single['d']).length, lessThanOrEqualTo(2000));
+  });
 }

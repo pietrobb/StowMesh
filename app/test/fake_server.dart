@@ -27,6 +27,12 @@ class FakeServer {
   int? proxyNextAnswer; // the next command is done, but the proxy answers with this status (502/504)
   Map<String, Object?>? askAfterPick = {'question': 'empty', 'location_id': 101, 'item_id': 40};
   int picks = 0;
+
+  /// Where each item lies (item id -> location ids). A pick from a place without the item is refused like on the
+  /// real server (insufficient_stock); null = every place is accepted.
+  Map<int, Set<int>>? itemPlaces;
+  int refused = 0; // commands the server refused (4xx)
+  final pickedQty = <int, num>{}; // task id -> quantity picked
   List<String> userCommands = ['pick', 'pick_later', 'pick_short', 'putaway', 'tag_move', 'open_parcel', 'close_parcel'];
   bool runWaiting = true; // take_next_run gives run 12 made of [pickRows]
   bool runTaken = false;
@@ -113,6 +119,7 @@ class FakeServer {
                      'tag_sku': 'FIL-200', 'tag_item_name': 'Olejový filter', 'tag_uom': 'ks'},
     'KARANTENA': {'location_id': 106, 'kind': 'quarantine'},
     'EXPED': {'location_id': 107, 'kind': 'staging'},
+    'A-01-03': {'location_id': 108, 'kind': 'storage'},   // the shelf next to A-01-02, nothing of the order there
   };
 
   /// Customer returns: DV-5 announced by the ERP (2 brake pads); new ones get numbers VR70, VR71, …
@@ -463,6 +470,17 @@ class FakeServer {
         };
         result = {'parcel_id': id};
       case 'pick':
+        final task = pickRows.where((x) => x['task_id'] == b['task_id']).firstOrNull;
+        if (task == null) {
+          refused++;
+          return _json(409, {'error': 'task_closed', 'message': 'Úloha je už uzavretá'});
+        }
+        final at = b['location_id'];
+        if (itemPlaces != null && at != null && !(itemPlaces![task['item_id']]?.contains(at) ?? false)) {
+          refused++;
+          return _json(409, {'error': 'insufficient_stock',
+                             'message': 'Na naskenovanom mieste systém tento artikel neeviduje'});
+        }
         if (replanFirstPick) {
           replanFirstPick = false;
           return _json(202, {'status': 'pending_replan', 'code': 'reserved_by_other', 'replan_ids': [77]});
@@ -473,14 +491,26 @@ class FakeServer {
           return _json(202, {'status': 'pending_replan', 'code': 'expired', 'replan_ids': [78],
                              'message': 'Dávka na tomto mieste je po dátume spotreby'});
         }
+        final rest = num.parse('${task['qty_to_pick']}');
+        final q = num.parse('${b['qty']}');
+        if (itemPlaces != null && q > rest) {
+          refused++;
+          return _json(409, {'error': 'over_pick', 'message': 'Úloha má na vychystanie $rest, nie $q'});
+        }
         picks++;
-        pickRows.removeWhere((x) => x['task_id'] == b['task_id']);
+        pickedQty[task['task_id'] as int] = (pickedQty[task['task_id']] ?? 0) + q;
+        if (itemPlaces != null && q < rest) {
+          task['qty_to_pick'] = '${rest - q}';                   // a part: the rest stays to pick
+        } else {
+          pickRows.removeWhere((x) => x['task_id'] == b['task_id']);
+        }
         result = {'task_id': b['task_id'], 'task_status': 'done', 'ask': ?askAfterPick};
       case 'pick_short':
         pickRows.removeWhere((x) => x['task_id'] == b['task_id']);
         result = {'task_id': b['task_id'], 'short': '2.000'};
       case 'pick_later':
-        pickRows.add(pickRows.removeAt(0));
+        final i = pickRows.indexWhere((x) => x['task_id'] == b['task_id']);
+        pickRows.add(pickRows.removeAt(i < 0 ? 0 : i));
         result = {'task_id': b['task_id'], 'later_by': 1};
       case 'putaway':
         final s = stock.firstWhere((x) => x['stock_id'] == b['stock_id']);

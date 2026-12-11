@@ -241,6 +241,25 @@ class UiLog with WidgetsBindingObserver {
 
   void error(String text, [String? code]) => add('error', {'text': text, 'code': code});
 
+  /// A keypad key pressed by hand (recorded as a tap); on the connect and login screens only that a key was pressed.
+  void key(String label) {
+    final screen = currentScreen();
+    add('tap', {'w': 'key', 'label': _secret.contains(screen) ? '•' : label}, screen);
+  }
+
+  /// A fault of the app itself (uncaught exception): what, where and the top of the stack, sent at once.
+  /// Cut to fit the server's 2000 characters of one event (a longer one would reject the whole batch).
+  void crash(Object error, StackTrace? stack, [String? where]) {
+    String cut(String s, int n) => s.length <= n ? s : '${s.substring(0, n)}…';
+    add('error', {
+      'text': cut('CRASH: $error', 400),
+      'code': 'crash',
+      'where': where == null ? null : cut(where, 200),
+      'stack': stack == null ? null : cut('$stack'.split('\n').take(8).join('\n'), 1000),
+    });
+    nudge();
+  }
+
   void message(String level, String text) => add('msg', {'level': level, 'text': text});
 
   /// The screen on top: the first widget named …Screen in the top page; a dialog or sheet over it adds ":dialog".

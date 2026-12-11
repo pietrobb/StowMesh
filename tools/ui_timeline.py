@@ -58,7 +58,10 @@ def detail(kind, d):
     if kind == "screen":
         return f"{d.get('how', '')} {d.get('from') or ''} → {d.get('to') or ''}".strip()
     if kind == "error":
-        return d.get("text", "")
+        if d.get("code") != "crash":
+            return d.get("text", "")
+        stack = "".join(f"\n{' ' * 20}{line}" for line in (d.get("stack") or "").splitlines())
+        return f"{d.get('text', '')} [{d.get('where') or '?'}]{stack}"
     return " ".join(f"{k}={v}" for k, v in d.items())
 
 

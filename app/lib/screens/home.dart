@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_scope.dart';
 import '../session.dart';
 import '../theme/activity.dart';
+import '../theme/stow_theme.dart';
 import '../widgets/language_button.dart';
 import '../widgets/stow_ui.dart';
 import 'count.dart';
@@ -184,7 +185,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 physics: const NeverScrollableScrollPhysics(),
                 mainAxisSpacing: 12,
                 crossAxisSpacing: 12,
-                childAspectRatio: MediaQuery.sizeOf(context).width < 380 ? 0.85 : 0.9,
+                childAspectRatio: isCompact(context) ? 0.88 : 0.9,
                 children: [for (final e in entries) _tile(context, e)],
               ),
             ),
@@ -232,8 +233,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final sub = e.waiting == null
         ? t('home.anytime')
         : (n == null ? '' : (idle ? t('home.nothing') : t.n(e.countKey!, n)));
+    final small = isCompact(context); // a reader: two tiles of 150 dp side by side
     final content = Padding(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(small ? 10 : 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -241,13 +243,13 @@ class _HomeScreenState extends State<HomeScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                width: 64,
-                height: 64,
+                width: small ? 46 : 64,
+                height: small ? 46 : 64,
                 decoration: BoxDecoration(
                   color: idle ? a.color.withValues(alpha: 0.12) : Colors.white.withValues(alpha: 0.2),
                   borderRadius: BorderRadius.circular(18),
                 ),
-                child: Icon(e.icon, size: 40, color: idle ? a.color : Colors.white),
+                child: Icon(e.icon, size: small ? 28 : 40, color: idle ? a.color : Colors.white),
               ),
               const Spacer(),
               if (n != null && n > 0)
@@ -265,15 +267,15 @@ class _HomeScreenState extends State<HomeScreen> {
             t(e.label),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 21, height: 1.15, fontWeight: FontWeight.w800, color: fg),
+            style: TextStyle(fontSize: small ? 17 : 21, height: 1.15, fontWeight: FontWeight.w800, color: fg),
           ),
-          const SizedBox(height: 4),
+          SizedBox(height: small ? 2 : 4),
           Text(
             sub,
-            maxLines: 1,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 16,
+              fontSize: small ? 14 : 16,
               fontWeight: FontWeight.w600,
               color: idle ? cs.onSurfaceVariant : Colors.white.withValues(alpha: 0.85),
             ),

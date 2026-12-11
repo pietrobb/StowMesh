@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
 
@@ -53,6 +53,12 @@ class ScanBar extends StatelessWidget {
     final c = context.stowColors;
     final st = context.stowText;
     final fg = c.onScanFill(kind);
+    final small = isCompact(context);
+    final btn = small
+        ? StowTheme.onScanBar(fg).copyWith(
+            minimumSize: const WidgetStatePropertyAll(Size.square(StowSizes.touchCompact)),
+            iconSize: const WidgetStatePropertyAll(24))
+        : StowTheme.onScanBar(fg);
     final big = target != null
         ? Text(target!, key: const Key('scan.target'), style: st.scanTarget.copyWith(color: fg))
         : (title == '' ? null : Text(title ?? prompt, style: st.scanTitle.copyWith(color: fg)));
@@ -62,10 +68,10 @@ class ScanBar extends StatelessWidget {
       child: Material(
         color: c.scanFill(kind),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 12, 10, 12),
+          padding: small ? const EdgeInsets.fromLTRB(10, 4, 6, 4) : const EdgeInsets.fromLTRB(18, 12, 10, 12),
           child: Row(children: [
-            Icon(icon ?? scanIcon(kind), size: 44, color: fg),
-            const SizedBox(width: 14),
+            Icon(icon ?? scanIcon(kind), size: small ? 30 : 44, color: fg),
+            SizedBox(width: small ? 8 : 14),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 Text(label ?? _defaultLabel(t), style: st.scanLabel.copyWith(color: fg)),
@@ -87,7 +93,7 @@ class ScanBar extends StatelessWidget {
                       child: IconButton.outlined(
                         key: const Key('scan.camera'),
                         tooltip: t('scan.camera'),
-                        style: StowTheme.onScanBar(fg),
+                        style: btn,
                         icon: const Icon(Icons.photo_camera_outlined),
                         onPressed: () => scanWithCamera(context, this),
                       ),
@@ -96,7 +102,7 @@ class ScanBar extends StatelessWidget {
             IconButton.outlined(
               key: const Key('scan.manual'),
               tooltip: t('scan.manual'),
-              style: StowTheme.onScanBar(fg),
+              style: btn,
               icon: const Icon(Icons.keyboard_outlined),
               onPressed: () async {
                 final code = await askCode(context, prompt, keyboardType);
@@ -120,22 +126,66 @@ class ScanBar extends StatelessWidget {
 /// Screens that take scans: only the screen on top gets them.
 mixin ScanListener<W extends StatefulWidget> on State<W> {
   StreamSubscription<Scan>? _scans;
+  StreamSubscription<PadKey>? _keys;
 
   void onScan(Scan scan);
+
+  /// A key of the device keypad pressed by hand (quantity digits, Enter, ESC).
+  void onKey(PadKey key) {}
+
+  bool get _onTop => mounted && (ModalRoute.of(context)?.isCurrent ?? true);
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _scans ??= App.of(context).scanner.scans.listen((s) {
-      if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) onScan(s);
+    final hub = App.of(context).scanner;
+    _scans ??= hub.scans.listen((s) {
+      if (_onTop) onScan(s);
+    });
+    _keys ??= hub.keys.listen((k) {
+      if (_onTop) onKey(k);
     });
   }
 
   @override
   void dispose() {
     _scans?.cancel();
+    _keys?.cancel();
     super.dispose();
   }
+}
+
+/// Inside a question panel: Enter answers yes, ESC no (the keypad of the device).
+class PadAnswer extends StatefulWidget {
+  const PadAnswer({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<PadAnswer> createState() => _PadAnswerState();
+}
+
+class _PadAnswerState extends State<PadAnswer> {
+  StreamSubscription<PadKey>? _keys;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _keys ??= App.of(context).scanner.keys.listen((k) {
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      if (k.kind == PadKind.enter) Navigator.pop(context, true);
+      if (k.kind == PadKind.escape) Navigator.pop(context, false);
+    });
+  }
+
+  @override
+  void dispose() {
+    _keys?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// Dialog for typing a code or a number by hand.

@@ -85,6 +85,22 @@ host — only for demo and test builds.
 
 The APK can be installed directly (no app store needed), e.g. through the device management of the scanners.
 
+### Release gate
+
+An APK for warehouse workers is built only through the gate, from the repository root:
+
+```
+python -m tools.app_gate            # analyze, all tests, 1000 runs of the operator-mistake simulator, APK
+python -m tools.app_gate --no-apk   # the checks only, while developing
+```
+
+The tests include `test/operator_mistakes_test.dart` (mistakes found on real devices, each a scenario that first
+failed), `test/operator_monkey_test.dart` (a careless picker: random wrong scans, double taps, keypad keys and
+answers, then a careful picker who must finish the order — it must never get stuck, throw, or show a refusal without
+a message) and `test/zebra_layout_test.dart` (every picking step whole on a 480×800 scanner). A mistake a worker
+finds becomes a new scenario before it is fixed. The gate builds only from committed `app/` and writes the commit
+and the SHA-256 of the APK into `build/app_gate.json`; upload only an APK with that hash.
+
 ### Release signing key
 
 The key is never in git. Create it once and keep it with a backup — updates need the same key:

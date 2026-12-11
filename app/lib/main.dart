@@ -1,4 +1,7 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'app_scope.dart';
@@ -11,10 +14,29 @@ import 'strings.dart';
 import 'theme/stow_theme.dart';
 import 'ui_log.dart';
 
+/// Enter and space of the keypad belong to the work screen (its main button, see ScanListener.onKey), never to
+/// whatever button happens to have the focus: a held Enter once sent "Later" 60 times in 40 s (pilot 11.12.2026).
+final padShortcuts = <ShortcutActivator, Intent>{
+  ...WidgetsApp.defaultShortcuts,
+  const SingleActivator(LogicalKeyboardKey.enter): const DoNothingAndStopPropagationIntent(),
+  const SingleActivator(LogicalKeyboardKey.numpadEnter): const DoNothingAndStopPropagationIntent(),
+  const SingleActivator(LogicalKeyboardKey.space): const DoNothingAndStopPropagationIntent(),
+};
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final store = SecureStore();
   await uiLog.open(store);
+  // faults of the app go to the record of the app use (our own server, nothing to third parties)
+  final shown = FlutterError.onError;
+  FlutterError.onError = (d) {
+    uiLog.crash(d.exception, d.stack, d.context?.toDescription());
+    shown?.call(d);
+  };
+  PlatformDispatcher.instance.onError = (e, s) {
+    uiLog.crash(e, s, 'async');
+    return false;
+  };
   final session = Session(store);
   final scanner = ScanHub();
   runApp(StowmeshApp(session: session, scanner: scanner));
@@ -82,6 +104,7 @@ class _StowmeshAppState extends State<StowmeshApp> with WidgetsBindingObserver {
           child: MaterialApp(
             navigatorKey: _nav,
             navigatorObservers: [uiLog.observer],
+            shortcuts: padShortcuts,
             title: 'Stowmesh',
             debugShowCheckedModeBanner: false,
             locale: Locale(t.lang),   // dialogs, date picker, text direction in the same language as the app

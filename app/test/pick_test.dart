@@ -101,7 +101,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('pick.confirm')));
     await tester.pumpAndSettle();
-    expect(find.text('Je miesto A-01-02 teraz prázdne?'), findsOneWidget);
+    expect(find.text('Bol to posledný kus BRZ-100 na mieste A-01-02?'), findsOneWidget);
     await tester.tap(find.byKey(const Key('ask.yes')));
     await tester.pumpAndSettle();
 

@@ -8,6 +8,7 @@ import '../steps.dart';
 import '../strings.dart';
 import '../theme/stow_theme.dart';
 import '../ui_log.dart';
+import 'scan_bar.dart';
 
 /// Common part of the work screens: busy state, error/info banner, sending a step with "Retry" after a lost
 /// answer (same step id, so the server writes it once), yes/no questions.
@@ -90,17 +91,19 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   Future<void> retry();
 
   /// Error (red block), warning (orange) or success (green) above what to scan.
-  Widget banner(Color color, Color fg, IconData icon, String text, {bool withRetry = false}) => Material(
+  Widget banner(Color color, Color fg, IconData icon, String text, {bool withRetry = false}) {
+    final small = isCompact(context);
+    return Material(
         color: color,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
+          padding: small ? const EdgeInsets.fromLTRB(10, 6, 8, 6) : const EdgeInsets.fromLTRB(18, 14, 12, 14),
           child: Row(children: [
-            Icon(icon, size: 40, color: fg),
-            const SizedBox(width: 14),
+            Icon(icon, size: small ? 26 : 40, color: fg),
+            SizedBox(width: small ? 8 : 14),
             Expanded(
               child: Text(text,
                   key: const Key('work.message'),
-                  style: TextStyle(fontSize: 20, height: 1.25, fontWeight: FontWeight.w800, color: fg)),
+                  style: TextStyle(fontSize: small ? 16 : 20, height: 1.2, fontWeight: FontWeight.w800, color: fg)),
             ),
             if (withRetry)
               OutlinedButton.icon(
@@ -117,13 +120,16 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
           ]),
         ),
       );
+  }
 
   /// The current error or info, for [WorkScaffold.messages].
   List<Widget> messages(ThemeData theme) {
     final c = theme.extension<StowColors>()!;
+    // a step without an answer always keeps "Retry" on screen, whatever cleared the error text meanwhile
+    final text = error ?? (pending != null ? t('err.network') : null);
     return [
-      if (error != null) banner(c.errorBlock, Colors.white, Icons.error, error!, withRetry: pending != null),
-      if (info != null && error == null)
+      if (text != null) banner(c.errorBlock, Colors.white, Icons.error, text, withRetry: pending != null),
+      if (info != null && text == null)
         infoWarn
             ? banner(c.warnContainer, c.onWarnContainer, Icons.warning, info!)
             : banner(c.doneBlock, Colors.white, Icons.check_circle, info!),
@@ -138,7 +144,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
         isScrollControlled: true,
         builder: (ctx) {
           final cs = Theme.of(ctx).colorScheme;
-          return SafeArea(
+          return PadAnswer(child: SafeArea(
             top: false,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
@@ -174,7 +180,7 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
                 ]),
               ]),
             ),
-          );
+          ));
         },
       );
 }

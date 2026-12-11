@@ -111,12 +111,20 @@ abstract final class StowPalette {
 // Rozmery a časy
 // ---------------------------------------------------------------------------
 
+/// The small screen of a reader (Zebra MC3300x, 320 dp wide): the compact theme and compact layouts.
+bool isCompact(BuildContext context) => MediaQuery.sizeOf(context).width < 380;
+
 abstract final class StowSizes {
   static const double touchMin = 56; // minimum každej dotykovej plochy
   static const double primaryButton = 72; // hlavná akcia
   static const double answerButton = 88; // Áno / Nie v otázke
   static const double qtyButton = 80; // −/+ pri počte
   static const double appBar = 64;
+  // čítačka Zebra (úzka a nízka obrazovka): menšie, stále pohodlné na dotyk v rukavici
+  static const double appBarCompact = 48;
+  static const double primaryCompact = 52;
+  static const double touchCompact = 44;
+  static const double qtyButtonCompact = 52;
   static const double progressBar = 4; // načítavanie pod hlavičkou
   static const double stepBar = 8; // pruh postupu krokov
   static const double errorFrame = 8; // červený rám obrazovky pri chybe
@@ -379,6 +387,8 @@ class StowColors extends ThemeExtension<StowColors> {
 // ---------------------------------------------------------------------------
 
 const String kStowMono = 'RobotoMono';
+// the Android font, named everywhere: the tests of the reader layout then measure with the same font
+const String kStowSans = 'Roboto';
 const List<String> _monoFallback = ['monospace'];
 const List<FontFeature> _tabular = [FontFeature.tabularFigures()];
 
@@ -435,6 +445,7 @@ class StowText extends ThemeExtension<StowText> {
         color: ink,
       ),
       countHero: TextStyle(
+        fontFamily: kStowSans,
         fontSize: 68,
         height: 0.95,
         fontWeight: FontWeight.w900,
@@ -442,11 +453,13 @@ class StowText extends ThemeExtension<StowText> {
         color: ink,
       ),
       countUnit: TextStyle(
+        fontFamily: kStowSans,
         fontSize: 26,
         fontWeight: FontWeight.w700,
         color: ink,
       ),
       scanLabel: const TextStyle(
+        fontFamily: kStowSans,
         fontSize: 15,
         fontWeight: FontWeight.w800,
         letterSpacing: 1.5,
@@ -459,6 +472,7 @@ class StowText extends ThemeExtension<StowText> {
         fontWeight: FontWeight.w700,
       ),
       scanTitle: const TextStyle(
+        fontFamily: kStowSans,
         fontSize: 28,
         height: 1.1,
         fontWeight: FontWeight.w900,
@@ -471,12 +485,14 @@ class StowText extends ThemeExtension<StowText> {
         color: ink,
       ),
       label: TextStyle(
+        fontFamily: kStowSans,
         fontSize: 13,
         fontWeight: FontWeight.w700,
         letterSpacing: 1.0,
         color: muted,
       ),
       headline: const TextStyle(
+        fontFamily: kStowSans,
         fontSize: 30,
         height: 1.1,
         fontWeight: FontWeight.w900,
@@ -486,12 +502,12 @@ class StowText extends ThemeExtension<StowText> {
 
   /// Menšia verzia pre čítačku Zebra (~360 dp šírka).
   StowText compact() => copyWith(
-        locationHero: locationHero.copyWith(fontSize: 52),
-        countHero: countHero.copyWith(fontSize: 52),
+        locationHero: locationHero.copyWith(fontSize: 40),
+        countHero: countHero.copyWith(fontSize: 40),
         countUnit: countUnit.copyWith(fontSize: 20),
         scanLabel: scanLabel.copyWith(fontSize: 13),
-        scanTarget: scanTarget.copyWith(fontSize: 28),
-        scanTitle: scanTitle.copyWith(fontSize: 22),
+        scanTarget: scanTarget.copyWith(fontSize: 24),
+        scanTitle: scanTitle.copyWith(fontSize: 19),
         code: code.copyWith(fontSize: 18),
         headline: headline.copyWith(fontSize: 24),
       );
@@ -547,10 +563,42 @@ abstract final class StowTheme {
   static ThemeData light() => _build(_lightScheme, StowColors.light);
   static ThemeData dark() => _build(_darkScheme, StowColors.dark);
 
-  /// Téma pre čítačku Zebra: rovnaké farby, menšie veľké písmo.
+  /// Téma pre čítačku Zebra (MC3300x: 320 × 533 dp): rovnaké farby, menšie veľké písmo, nižšia hlavička
+  /// a tlačidlá, aby sa na obrazovku zmestila aj karta úlohy.
   static ThemeData compact(ThemeData base) {
     final text = base.extension<StowText>()!;
+    final primary = base.filledButtonTheme.style!;
+    final secondary = base.outlinedButtonTheme.style!;
+    final icon = base.iconButtonTheme.style!;
     return base.copyWith(
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      appBarTheme: base.appBarTheme.copyWith(
+        toolbarHeight: StowSizes.appBarCompact,
+        titleTextStyle: base.appBarTheme.titleTextStyle!.copyWith(fontSize: 19),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: primary.copyWith(
+          minimumSize: const WidgetStatePropertyAll(Size.fromHeight(StowSizes.primaryCompact)),
+          textStyle: const WidgetStatePropertyAll(
+              TextStyle(fontFamily: kStowSans, fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: 0.6)),
+          iconSize: const WidgetStatePropertyAll(26),
+          padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: secondary.copyWith(
+          minimumSize: const WidgetStatePropertyAll(Size(StowSizes.touchCompact, StowSizes.touchCompact)),
+          padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8)),
+          textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: kStowSans, fontSize: 15, fontWeight: FontWeight.w600)),
+          iconSize: const WidgetStatePropertyAll(20),
+        ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: icon.copyWith(
+          minimumSize: const WidgetStatePropertyAll(Size(StowSizes.touchCompact, StowSizes.touchCompact)),
+          iconSize: const WidgetStatePropertyAll(24),
+        ),
+      ),
       extensions: <ThemeExtension<dynamic>>[
         base.extension<StowColors>()!,
         text.compact(),
@@ -627,15 +675,16 @@ abstract final class StowTheme {
     final card = cs.surfaceContainerLowest;
 
     final textTheme = TextTheme(
-      headlineMedium: const TextStyle(fontSize: 30, height: 1.1, fontWeight: FontWeight.w900),
-      headlineSmall: const TextStyle(fontSize: 26, height: 1.2, fontWeight: FontWeight.w800),
-      titleLarge: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
-      titleMedium: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-      bodyLarge: const TextStyle(fontSize: 18, height: 1.3),
-      bodyMedium: const TextStyle(fontSize: 16, height: 1.4),
-      bodySmall: TextStyle(fontSize: 14, height: 1.4, color: cs.onSurfaceVariant),
-      labelLarge: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+      headlineMedium: const TextStyle(fontFamily: kStowSans, fontSize: 30, height: 1.1, fontWeight: FontWeight.w900),
+      headlineSmall: const TextStyle(fontFamily: kStowSans, fontSize: 26, height: 1.2, fontWeight: FontWeight.w800),
+      titleLarge: const TextStyle(fontFamily: kStowSans, fontSize: 22, fontWeight: FontWeight.w700),
+      titleMedium: const TextStyle(fontFamily: kStowSans, fontSize: 18, fontWeight: FontWeight.w700),
+      bodyLarge: const TextStyle(fontFamily: kStowSans, fontSize: 18, height: 1.3),
+      bodyMedium: const TextStyle(fontFamily: kStowSans, fontSize: 16, height: 1.4),
+      bodySmall: TextStyle(fontFamily: kStowSans, fontSize: 14, height: 1.4, color: cs.onSurfaceVariant),
+      labelLarge: const TextStyle(fontFamily: kStowSans, fontSize: 17, fontWeight: FontWeight.w600),
       labelMedium: TextStyle(
+        fontFamily: kStowSans,
         fontSize: 13,
         fontWeight: FontWeight.w700,
         letterSpacing: 1.0,
@@ -645,6 +694,7 @@ abstract final class StowTheme {
 
     return ThemeData(
       useMaterial3: true,
+      fontFamily: kStowSans,
       colorScheme: cs,
       scaffoldBackgroundColor: cs.surface,
       textTheme: textTheme,
@@ -668,6 +718,7 @@ abstract final class StowTheme {
         iconTheme: IconThemeData(color: cs.onSurface, size: 28),
         actionsIconTheme: IconThemeData(color: cs.onSurface, size: 28),
         titleTextStyle: TextStyle(
+          fontFamily: kStowSans,
           fontSize: 22,
           fontWeight: FontWeight.w700,
           color: cs.onSurface,
@@ -689,7 +740,7 @@ abstract final class StowTheme {
           ),
           foregroundColor: WidgetStatePropertyAll(cs.onSurface),
           textStyle: const WidgetStatePropertyAll(
-            TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            TextStyle(fontFamily: kStowSans, fontSize: 17, fontWeight: FontWeight.w700),
           ),
           shape: const WidgetStatePropertyAll(
             RoundedRectangleBorder(
@@ -775,17 +826,20 @@ abstract final class StowTheme {
         fillColor: card,
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
         labelStyle: TextStyle(
+          fontFamily: kStowSans,
           fontSize: 17,
           fontWeight: FontWeight.w600,
           color: cs.onSurfaceVariant,
         ),
         floatingLabelStyle: TextStyle(
+          fontFamily: kStowSans,
           fontSize: 17,
           fontWeight: FontWeight.w700,
           color: cs.onSurface,
         ),
-        hintStyle: TextStyle(fontSize: 19, color: cs.onSurfaceVariant),
+        hintStyle: TextStyle(fontFamily: kStowSans, fontSize: 19, color: cs.onSurfaceVariant),
         errorStyle: TextStyle(
+          fontFamily: kStowSans,
           fontSize: 15,
           fontWeight: FontWeight.w700,
           color: cs.error,
@@ -806,6 +860,7 @@ abstract final class StowTheme {
         smallSize: 10,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         textStyle: const TextStyle(
+          fontFamily: kStowSans,
           fontSize: 22,
           fontWeight: FontWeight.w900,
           fontFeatures: _tabular,
@@ -842,7 +897,7 @@ abstract final class StowTheme {
       ),
       elevation: const WidgetStatePropertyAll(0),
       textStyle: const WidgetStatePropertyAll(
-        TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: 0.9),
+        TextStyle(fontFamily: kStowSans, fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: 0.9),
       ),
       iconSize: const WidgetStatePropertyAll(32),
       backgroundColor: WidgetStateProperty.resolveWith(
@@ -885,7 +940,7 @@ abstract final class StowTheme {
         isDark ? Colors.transparent : cs.surfaceContainerLowest,
       ),
       textStyle: const WidgetStatePropertyAll(
-        TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        TextStyle(fontFamily: kStowSans, fontSize: 17, fontWeight: FontWeight.w600),
       ),
       iconSize: const WidgetStatePropertyAll(22),
       foregroundColor: WidgetStateProperty.resolveWith(fg),
@@ -911,7 +966,7 @@ abstract final class StowTheme {
           ),
         ),
         textStyle: WidgetStatePropertyAll(
-          TextStyle(fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: 0.7),
+          TextStyle(fontFamily: kStowSans, fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: 0.7),
         ),
         iconSize: WidgetStatePropertyAll(32),
       );

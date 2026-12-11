@@ -22,6 +22,27 @@ class Scan {
   String toString() => 'Scan($code, ${source.name})';
 }
 
+/// A key of the device's keypad pressed by hand (not a scanner typing a code): a character, Enter, ESC or
+/// backspace. Work screens use them for the quantity, the main button and one step back.
+class PadKey {
+  const PadKey._(this.kind, [this.char]);
+  const PadKey.char(String c) : this._(PadKind.char, c);
+
+  static const enter = PadKey._(PadKind.enter);
+  static const escape = PadKey._(PadKind.escape);
+  static const backspace = PadKey._(PadKind.backspace);
+
+  final PadKind kind;
+  final String? char;
+
+  bool get isDigit => char != null && RegExp(r'^[0-9.,]$').hasMatch(char!);
+
+  @override
+  String toString() => char ?? kind.name;
+}
+
+enum PadKind { char, enter, escape, backspace }
+
 final _aim = RegExp(r'^\][A-Za-z][0-9A-Za-z]');
 final _control = RegExp(r'[\x00-\x1f\x7f]');
 
@@ -33,10 +54,21 @@ String cleanScan(String raw) => raw.replaceAll(_control, '').trim().replaceFirst
 /// (bluetooth or keyboard wedge), the camera and a code typed by hand. Screens listen to [scans].
 class ScanHub {
   final _c = StreamController<Scan>.broadcast();
+  final _k = StreamController<PadKey>.broadcast();
   StreamSubscription<dynamic>? _device;
   KeyboardWedge? _keyboard;
 
   Stream<Scan> get scans => _c.stream;
+
+  /// Keys pressed by hand while no text field has the focus.
+  Stream<PadKey> get keys => _k.stream;
+
+  void key(PadKey k) {
+    uiLog.key('$k');
+    _k.add(k);
+  }
+
+  KeyboardWedge _wedge() => KeyboardWedge((code) => add(Scan(code, ScanSource.keyboard)), onKey: key);
 
   /// The device has a scanner (built-in, or a keyboard/bluetooth one that has already scanned). Without it the
   /// camera is the scanner and the work screens show a big scan button.
@@ -69,7 +101,7 @@ class ScanHub {
       (v) => hasScanner.value = hasScanner.value || (v ?? false),
       onError: (_) {},
     );
-    _keyboard ??= KeyboardWedge((code) => add(Scan(code, ScanSource.keyboard)))..attach();
+    _keyboard ??= _wedge()..attach();
     _device ??= const EventChannel('org.stowmesh.scanner/scan').receiveBroadcastStream().listen(
       (e) {
         if (e is Map) add(Scan('${e['data']}', ScanSource.device, e['type'] as String?));
@@ -79,7 +111,7 @@ class ScanHub {
   }
 
   /// Keyboard scanner only (tests: no platform channel).
-  void startKeyboard() => _keyboard ??= KeyboardWedge((code) => add(Scan(code, ScanSource.keyboard)))..attach();
+  void startKeyboard() => _keyboard ??= _wedge()..attach();
 
   void dispose() {
     _keyboard?.detach();
@@ -87,6 +119,7 @@ class ScanHub {
     hasScanner.dispose();
     dataWedge.dispose();
     _c.close();
+    _k.close();
   }
 }
 
@@ -120,21 +153,20 @@ class ScanThrough extends StatelessWidget {
   Widget build(BuildContext context) => child;
 }
 
-/// Scanner that types the code as keys and ends it with Enter. Without a focused text field the keys are
-/// collected here, so the scan works without tapping any field. A field for typing a code (connect, login,
-/// code by hand) gets the keys as usual. A [ScanThrough] field: keys are held; a fast run ending with Enter
-/// is a scan, otherwise the held keys are written into the field.
+/// Scanner that types the code as keys and ends it with Enter, and the device's own keypad. Keys are held for
+/// a moment: a fast run ending with Enter is a scan; keys with a pause after them were typed by hand. Without a
+/// focused text field the hand-typed keys (and Enter, ESC, backspace) go to [onKey], so the screen can use
+/// them. A field for typing a code (connect, login, code by hand) gets the keys as usual. A [ScanThrough]
+/// field gets the hand-typed keys written in.
 class KeyboardWedge {
-  KeyboardWedge(this.onCode,
-      {this.gap = const Duration(milliseconds: 300), this.typed = const Duration(milliseconds: 80)});
+  KeyboardWedge(this.onCode, {this.onKey, this.typed = const Duration(milliseconds: 80)});
 
   final void Function(String code) onCode;
-  final Duration gap; // a longer pause starts a new code (left-over keys are dropped)
-  final Duration typed; // in a ScanThrough field: no next key within this time = typed by hand
+  final void Function(PadKey key)? onKey;
+  final Duration typed; // no next key within this time = typed by hand
   final _buf = StringBuffer();
-  DateTime _last = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _flush;
-  TextEditingController? _held; // field the held keys belong to
+  TextEditingController? _held; // field the held keys belong to (null = the keypad, no field)
 
   void attach() => HardwareKeyboard.instance.addHandler(_onKey);
 
@@ -152,14 +184,20 @@ class KeyboardWedge {
     return (true, ctx.findAncestorWidgetOfExactType<ScanThrough>()?.controller);
   }
 
-  /// Writes the held keys into the field at the cursor (they were typed by hand).
+  /// Writes the held keys into the field at the cursor, or gives them to [onKey] (they were typed by hand).
   void _type() {
     _flush?.cancel();
     final c = _held;
     final text = _buf.toString();
     _buf.clear();
     _held = null;
-    if (c == null || text.isEmpty) return;
+    if (text.isEmpty) return;
+    if (c == null) {
+      for (final ch in text.split('')) {
+        onKey?.call(PadKey.char(ch));
+      }
+      return;
+    }
     final v = c.value;
     final sel = v.selection.isValid ? v.selection : TextSelection.collapsed(offset: v.text.length);
     c.value = TextEditingValue(
@@ -173,20 +211,38 @@ class KeyboardWedge {
     final (field, through) = _focus();
     if (field && through == null) return false;
     if (through != null) return _onKeyThrough(e, through);
-    final now = DateTime.now();
-    if (now.difference(_last) > gap) _buf.clear();
-    _last = now;
+    if (_held != null) _type();
     final key = e.logicalKey;
-    if (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter || key == LogicalKeyboardKey.tab) {
-      if (_buf.isEmpty) return false;
-      final code = _buf.toString();
-      _buf.clear();
-      onCode(code);
+    final enter = key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter;
+    // a key held down: Enter or ESC counts once (a held Enter must not confirm and then answer the question too)
+    if (e is KeyRepeatEvent && key != LogicalKeyboardKey.backspace) return onKey != null;
+    if (enter || key == LogicalKeyboardKey.tab) {
+      if (_buf.isNotEmpty) {
+        _flush?.cancel();
+        final code = _buf.toString();
+        _buf.clear();
+        onCode(code);
+        return true;
+      }
+      if (!enter || onKey == null) return false;
+      onKey!(PadKey.enter);
+      return true;
+    }
+    if (onKey != null && key == LogicalKeyboardKey.escape) {
+      _type();
+      onKey!(PadKey.escape);
+      return true;
+    }
+    if (onKey != null && key == LogicalKeyboardKey.backspace) {
+      _type();
+      onKey!(PadKey.backspace);
       return true;
     }
     final ch = e.character;
     if (ch != null && ch.isNotEmpty && ch.codeUnitAt(0) >= 0x20) {
       _buf.write(ch);
+      _flush?.cancel();
+      _flush = Timer(typed, _type);
       return true;
     }
     return false;
