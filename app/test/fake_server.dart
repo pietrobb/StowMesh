@@ -255,6 +255,7 @@ class FakeServer {
      'uom': null, 'qty_expected': '1.000', 'qty_received': '0.000', 'status': 'error', 'error_text': 'Neznámy artikel'},
   ];
   final receipts = <int, (int, num)>{}; // stock id -> (line id, qty)
+  final receivedTags = <String, int>{}; // tag code -> location id it was received on
   Map<String, String> lastInboundQuery = {};
 
   Map<String, Object?> _line(int id) => inboundLines.firstWhere((l) => l['line_id'] == id);
@@ -597,9 +598,13 @@ class FakeServer {
         if (cond != 'sellable' && cond != 'damaged') {
           return _json(409, {'error': 'bad_condition', 'message': 'Stav tovaru je sellable alebo damaged'});
         }
-        if (cond == 'damaged' && b['location_id'] != 106) {   // like the server (Z67): damaged only into quarantine
+        // like the server (Z67): damaged only into quarantine - where the goods end up, an existing tag can lie elsewhere
+        final where = receivedTags[b['tag_code']] ?? b['location_id'];
+        if (cond == 'damaged' && where != 106) {
+          refused++;
           return _json(409, {'error': 'quarantine_required', 'message': 'Poškodený tovar patrí do karantény'});
         }
+        if (b['tag_code'] != null) receivedTags.putIfAbsent(b['tag_code'] as String, () => b['location_id'] as int);
         final q = num.parse('${b['qty']}');
         final stockId = 900 + receipts.length;
         receipts[stockId] = (b['inbound_line_id'] as int, q);

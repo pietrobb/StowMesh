@@ -150,6 +150,29 @@ void main() {
     expect(server.sent('receive'), hasLength(3));
   });
 
+  testWidgets('damaged into a tag lying on the ramp is refused even after scanning the quarantine (Z67)',
+      (tester) async {
+    final (server, hub) = await openReceiving(tester);
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'RAMPA');
+    await scan(tester, hub, '8580000000099');
+    await typeOnKeypad(tester, '1');
+    await scan(tester, hub, 'TG0000000077');                                 // a pallet on the ramp
+    await key(tester, LogicalKeyboardKey.enter);
+    expect(server.sent('receive').single, containsPair('location_id', 103));
+
+    await scan(tester, hub, '8580000000099');
+    await typeOnKeypad(tester, '1');
+    await scan(tester, hub, 'TG0000000077');                                 // the same pallet, still on the ramp
+    await tap(tester, 'recv.damaged');
+    await key(tester, LogicalKeyboardKey.enter);
+    await scan(tester, hub, 'KARANTENA');
+    final dmg = server.sent('receive').last;
+    expect((dmg['location_id'], dmg['tag_code'], dmg['condition']), (106, 'TG0000000077', 'damaged'));
+    expect(server.refused, 1);
+    expect(message(tester), contains('Poškodený tovar patrí do karantény'));
+  });
+
   testWidgets('damaged switched off again goes to the ramp; cancel in the quarantine step keeps the quantity',
       (tester) async {
     final (server, hub) = await openReceiving(tester);

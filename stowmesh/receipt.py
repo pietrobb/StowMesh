@@ -63,8 +63,6 @@ def receive(c, ctx, *, inbound_line_id, qty, location_id, fifo_date=None, best_b
                           f"Vratka {order.erp_doc_no} sa prijíma s dôvodom a stavom tovaru (receive_return)")
     hold, damaged = order.hold_on_receipt, condition == "damaged"
     if damaged:
-        check_receivable(order, line)
-        require_quarantine(c, location_id)
         hold = damaged_hold(c, order.warehouse_id, "receipt_damaged_hold", "Poškodený tovar pri príjme")
     r = receive_line(c, ctx, order, line, q, location_id, fifo_date=fifo_date, best_before=best_before,
                      tag_code=tag_code, hold=hold, damaged=damaged)
@@ -88,9 +86,13 @@ def receive_line(c, ctx, order, line, q, location_id, *, fifo_date, tag_code, ho
     goods_target(c, loc, order.warehouse_id)
     target = loc.id
     tag_id = None
+    tag = None
     if tag_code:
         code = parse_tag(c, tag_code)
         tag = find_tag(c, code)
+    if damaged:     # Z67: karanténa tam, kde tovar naozaj skončí — existujúca nálepka môže ležať na rampe
+        require_quarantine(c, tag.id if tag is not None else loc.id)
+    if tag_code:
         if tag is None:
             tag_id = insert(c, "location", dict(warehouse_id=order.warehouse_id, code=code, kind="tag",
                                                 parent_id=loc.id, parent_kind=loc.kind, tag_item_id=line.item_id))

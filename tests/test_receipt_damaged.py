@@ -96,6 +96,29 @@ def test_damaged_only_into_quarantine_and_known_condition(dmg):
         assert c.scalar(f"SELECT qty_received FROM {S}.inbound_line WHERE id = %(l)s", {"l": line}) == 0
 
 
+def test_damaged_into_existing_tag_only_if_the_tag_lies_in_quarantine(dmg):
+    """Sken nálepky ležiacej na rampe + naskenovaná karanténa nesmie poslať poškodené kusy na rampu."""
+    w = dmg
+    oid, line = _purchase(w, qty=3)
+    dock_tag, quar_tag = w.tags(2)
+    w.do("receive", inbound_line_id=line, qty=1, location_id=w.dock, tag_code=dock_tag)
+    with pytest.raises(DomainError) as e:
+        w.do("receive", inbound_line_id=line, qty=1, location_id=w.quarantine_rcv, tag_code=dock_tag,
+             condition="damaged")
+    assert e.value.code == "quarantine_required"
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT qty_received FROM {S}.inbound_line WHERE id = %(l)s", {"l": line}) == 1
+
+    bad = w.do("receive", inbound_line_id=line, qty=1, location_id=w.quarantine_rcv, tag_code=quar_tag,
+               condition="damaged")                                # nová nálepka vznikne v karanténe
+    again = w.do("receive", inbound_line_id=line, qty=1, location_id=w.dock, tag_code=quar_tag,
+                 condition="damaged")                              # nálepka leží v karanténe: rampa nevadí
+    assert again["stock_id"] == bad["stock_id"]
+    with w.db.connect() as c:
+        assert c.scalar(f"SELECT effective_kind FROM {S}.location_effective WHERE id = %(t)s",
+                        {"t": bad["tag_id"]}) == "quarantine"
+
+
 def test_damaged_hold_wins_over_receipt_hold_and_follows_setting(dmg):
     w = dmg
     with w.db.begin() as c:
