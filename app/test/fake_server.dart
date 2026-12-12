@@ -267,6 +267,10 @@ class FakeServer {
   }
 
   http.Response _closeReceipt(Map<String, dynamic> b) {
+    final order = inboundOrders.where((o) => o['order_id'] == b['order_id']).firstOrNull;
+    if (order == null || order['status'] != 'receiving') {   // receipt.py: only a receipt being received is closed
+      return _refuse('bad_state', 'Príjemka ${order?['erp_doc_no'] ?? 'PR-7'} je ${order?['status'] ?? 'closed'}');
+    }
     final diff = [
       for (final l in inboundLines)
         if (l['status'] != 'error' && num.parse('${l['qty_received']}') != num.parse('${l['qty_expected']}'))
@@ -275,28 +279,122 @@ class FakeServer {
     if (diff.isNotEmpty && b['confirm_discrepancies'] != true) {
       return _json(409, {'error': 'discrepancies', 'message': 'Príjemka má rozdiely', 'data': {'lines': diff}});
     }
-    inboundOrders.removeWhere((o) => o['order_id'] == b['order_id']);
+    inboundOrders.remove(order);
+    closedInbound.add({...order, 'status': 'closed'});
     return _json(200, {'order_id': b['order_id'], 'status': 'closed', 'discrepancies': diff.length});
   }
 
-  Map<String, Object?>? _countScan(Map<String, dynamic> b) {
-    countStarted = true;
+  Object _countScan(Map<String, dynamic> b) {
+    if (!countRows.any((r) => r['location_id'] == b['location_id'] && r['count_id'] == b['count_id'])) {
+      return _refuse('not_found', 'Lokácia ${b['location_id']} nemá v inventúre ${b['count_id']} otvorené kolo');
+    }
     final tag = b['tag_code'] as String?;
-    var e = entries.where((x) => x['tag_code'] == tag && (tag != null || x['item_id'] == b['item_id'])).firstOrNull;
+    var itemId = b['item_id'] as int?;
+    if (tag != null) {
+      final loc = locations[tag];
+      if (loc == null || loc['kind'] != 'tag') {
+        return _refuse('unknown_tag', 'Nálepka $tag nie je v systéme — tovar spočítaj bez nálepky');
+      }
+      if (itemId != null && itemId != loc['tag_item_id']) return _refuse('wrong_item', 'Nálepka $tag patrí inému artiklu');
+      itemId = loc['tag_item_id'] as int;
+    } else if (itemId == null) {
+      return _refuse('item_required', 'Chýba artikel');
+    }
+    countStarted = true;
+    var e = entries.where((x) => x['tag_code'] == tag && (tag != null || x['item_id'] == itemId)).firstOrNull;
     if (e == null) {
-      e = {'item_id': b['item_id'], 'sku': b['item_id'] == 40 ? 'BRZ-100' : 'FIL-200', 'item_name': '', 'uom': 'ks',
+      e = {'item_id': itemId, 'sku': itemId == 40 ? 'BRZ-100' : 'FIL-200', 'item_name': '', 'uom': 'ks',
            'tag_code': tag, 'entered': false, 'qty_counted': null, 'needs_recount': false};
       entries.add(e);
     }
     final now = num.parse('${e['qty_counted'] ?? 0}');
-    if (b['from_qty'] != null && num.parse('${b['from_qty']}') != now) return null;
+    if (b['from_qty'] != null && num.parse('${b['from_qty']}') != now) {
+      return _refuse('count_conflict', 'Medzitým zadal niekto iný', {'qty_counted': e['qty_counted']});
+    }
     final q = num.parse('${b['qty']}');
     final first = e['entered'] != true || b['mode'] == 'recount';
-    e['qty_counted'] = '${b['mode'] == 'add' && !first ? now + q : q}';
+    final total = b['mode'] == 'add' && !first ? now + q : q;
+    if (total > qtyMax) return _refuse('bad_qty', 'Počet $total je o viac ako $qtyMax nad stavom — skontroluj zadanie');
+    e['qty_counted'] = '$total';
     e['entered'] = true;
     e['needs_recount'] = first ? false : (moveBetweenEntries || e['needs_recount'] == true);
     moveBetweenEntries = false;
     return {'entry_id': 1, 'count_location_id': 301, 'qty_counted': e['qty_counted'], 'needs_recount': e['needs_recount']};
+  }
+
+  int recountRounds = 0; // rounds made for places finished not fully counted
+
+  /// counting.py Z4: a place finished not fully counted gets a new round (a new count) and is counted again from the
+  /// start; the entries of the place are those of the new round.
+  void _recountRound(Map<String, Object?> round) {
+    recountRounds++;
+    countRows.add({...round, 'count_location_id': 400 + recountRounds, 'count_id': 20 + recountRounds,
+                   'status': 'pending'});
+    countStarted = false;
+    for (final e in entries) {
+      e..['entered'] = false..['qty_counted'] = null..['needs_recount'] = false;
+    }
+  }
+
+  /// core.py QTY_MAX: no row of stock and no count holds more.
+  static const qtyMax = 1000000;
+
+  /// A refused command, counted in [refused].
+  http.Response _refuse(String code, String message, [Object? data]) {
+    refused++;
+    return _json(409, {'error': code, 'message': message, 'data': ?data});
+  }
+
+  /// Receipts closed on this server (they still answer GET, like the real one).
+  final closedInbound = <Map<String, Object?>>[];
+
+  /// New tags made by receiving into them (code -> item), like receipt.py creates the tag location.
+  final receivedTags = <String, int>{};
+
+  /// Stock rows taken back by an undo (correct_receipt): nothing is left in them.
+  final undoneReceipts = <int>{};
+
+  /// Like receipt.py receive: a closed receipt or a line in error takes nothing, goods go to a place (not into a
+  /// tag as the place), a tag holds one item. Null = the receipt may be written.
+  http.Response? _receiveRefusal(Map<String, dynamic> b) {
+    final l = _line(b['inbound_line_id'] as int);
+    final order = inboundOrders.where((o) => o['order_id'] == 7).firstOrNull;
+    if (order == null) return _refuse('bad_state', 'Príjemka PR-7 je closed');
+    if (!const ['open', 'partial', 'complete'].contains(l['status'])) {
+      return _refuse('bad_state', 'Riadok ${l['line_no']} je ${l['status']}: ${l['error_text'] ?? ''}');
+    }
+    if (num.parse('${b['qty']}') <= 0) return _refuse('bad_qty', 'Počet musí byť väčší ako 0');
+    if (num.parse('${b['qty']}') > qtyMax) return _refuse('bad_qty', 'Riadok zásoby by mal viac ako $qtyMax');
+    final place = locations.entries.where((e) => e.value['location_id'] == b['location_id']).firstOrNull;
+    if (place == null) return _refuse('not_found', 'Lokácia ${b['location_id']} neexistuje');
+    if (place.value['kind'] == 'tag') {
+      return _refuse('bad_location', 'Lokácia ${place.key} je nálepka — prijíma sa na lokáciu (s nálepkou)');
+    }
+    final tag = b['tag_code'] as String?;
+    if (tag != null) {
+      final holds = locations[tag]?['tag_item_id'] as int? ?? receivedTags[tag];
+      if (holds != null && holds != l['item_id']) return _refuse('wrong_item', 'Nálepka $tag patrí inému artiklu');
+    }
+    return null;
+  }
+
+  /// Like receipt.py correct_receipt: only while the receipt is open, at most what the line has received and what
+  /// is left in that stock row. Null = the undo may be written.
+  http.Response? _undoRefusal(Map<String, dynamic> b) {
+    final r = receipts[b['stock_id']];
+    if (r == null) return _refuse('not_found', 'Zásoba ${b['stock_id']} neexistuje');
+    if (!inboundLines.any((l) => l['line_id'] == r.$1)) return null; // a customer return: as before
+    if (!inboundOrders.any((o) => o['order_id'] == 7 && o['status'] == 'receiving')) {
+      return _refuse('bad_state', 'Príjemka PR-7 je closed — oprava už iba inventúrou');
+    }
+    final q = num.parse('${b['qty']}');
+    if (q > num.parse('${_line(r.$1)['qty_received']}')) {
+      return _refuse('bad_qty', 'Riadok má prijatých ${_line(r.$1)['qty_received']}');
+    }
+    if (undoneReceipts.contains(b['stock_id']) || q > r.$2) {
+      return _refuse('insufficient_stock', 'Zásoba ${b['stock_id']} nemá voľných $q');
+    }
+    return null;
   }
 
   List<Map<String, Object?>> _stockAt(Map<String, String> q) => [
@@ -357,7 +455,8 @@ class FakeServer {
       final id = int.parse(path.substring('/v1/inbound-orders/'.length));
       final ret = returnOrders.where((o) => o['order_id'] == id).firstOrNull;
       if (ret != null) return _json(200, {...ret, 'lines': returnLines[id], 'parts': []});
-      return _json(200, {...inboundOrders.first, 'lines': inboundLines, 'parts': []});
+      final order = [...inboundOrders, ...closedInbound].firstWhere((o) => o['order_id'] == id);
+      return _json(200, {...order, 'lines': inboundLines, 'parts': []});
     }
     if (path == '/v1/return-reasons') return _json(200, {'rows': returnReasons});
     if (path == '/v1/issue-reasons') return _json(200, {'rows': issueReasons});
@@ -593,6 +692,11 @@ class FakeServer {
         s['qty'] = '$left';
         result = {'from_stock_id': s['stock_id'], 'to_location_id': b['to_location_id'], 'qty': b['qty']};
       case 'receive':
+        final no = _receiveRefusal(b);
+        if (no != null) return no;
+        final tag = b['tag_code'] as String?;
+        if (tag != null && locations[tag] == null) receivedTags[tag] = _line(b['inbound_line_id'] as int)['item_id'] as int;
+        inboundOrders.firstWhere((o) => o['order_id'] == 7)['status'] = 'receiving';
         final q = num.parse('${b['qty']}');
         final stockId = 900 + receipts.length;
         receipts[stockId] = (b['inbound_line_id'] as int, q);
@@ -600,6 +704,9 @@ class FakeServer {
         final l = _line(b['inbound_line_id'] as int);
         result = {'stock_id': stockId, 'qty_received': l['qty_received'], 'line_status': l['status']};
       case 'correct_receipt':
+        final no = _undoRefusal(b);
+        if (no != null) return no;
+        undoneReceipts.add(b['stock_id'] as int);
         final (lineId, q) = receipts[b['stock_id']]!;
         _addReceived(lineId, -q);
         result = {'qty_received': _line(lineId)['qty_received']};
@@ -640,13 +747,16 @@ class FakeServer {
         result = jsonDecode(resp.body) as Map<String, dynamic>;
       case 'count_scan':
         final res = _countScan(b);
-        if (res == null) {
-          return _json(409, {'error': 'count_conflict', 'message': 'Medzitým zadal niekto iný'});
-        }
-        result = res;
+        if (res is http.Response) return res;
+        result = res as Map<String, dynamic>;
       case 'finish_location':
+        if (!countRows.any((r) => r['location_id'] == b['location_id'] && r['count_id'] == b['count_id'])) {
+          return _refuse('not_found', 'Lokácia ${b['location_id']} nemá v inventúre ${b['count_id']} otvorené kolo');
+        }
         final todo = entries.where((e) => e['entered'] != true || e['needs_recount'] == true).length;
-        countRows.removeWhere((r) => r['location_id'] == b['location_id']);
+        final round = countRows.firstWhere((r) => r['location_id'] == b['location_id'] && r['count_id'] == b['count_id']);
+        countRows.remove(round);
+        if (todo > 0) _recountRound(round);
         result = {'count_id': b['count_id'], 'status': todo > 0 ? 'incomplete' : 'done', 'changes': []};
       case 'tag_move':
         for (final s in stock.where((x) => x['location_code'] == b['tag_code'])) {

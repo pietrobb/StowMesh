@@ -5,9 +5,9 @@
     python -m tools.app_gate --verify X.apk # smie toto APK na zariadenie? (pečiatka, hash, main)
 
 Poradie: Flutter presne vo verzii z app/.flutter-version → pub get --enforce-lockfile → žiadny preskočený test →
-flutter analyze → celá sada testov aplikácie (aj scenáre chýb obsluhy a rozloženie čítačky) → simulátor chýb
-obsluhy s MONKEY_SEEDS behmi (predvolene 1000) na telefóne a znova na obrazovke Zebry, semienka posunuté podľa
-commitu → strom app/ je stále čistý (testy nesmú zmeniť pubspec.lock) → flutter build apk --release so
+flutter analyze → celá sada testov aplikácie (aj scenáre chýb obsluhy a rozloženie čítačky) → simulátory chýb
+obsluhy (vychystávanie, inventúra, príjem) s MONKEY_SEEDS behmi (predvolene 1000) na telefóne a znova na obrazovke
+Zebry, semienka posunuté podľa commitu → strom app/ je stále čistý (testy nesmú zmeniť pubspec.lock) → flutter build apk --release so
 STOWMESH_COMMIT. APK sa staví iba z čistého stromu app/, aby verzia v aplikácii zodpovedala commitu. Na zariadenie
 (server) sa nahráva iba APK, ktoré prejde --verify: jeho SHA-256 je v build/app_gate.json s plným počtom behov
 simulátora a commit je na origin/main.
@@ -30,6 +30,12 @@ STAMP = ROOT / "build" / "app_gate.json"
 FLUTTER = "flutter.bat" if os.name == "nt" else "flutter"
 FULL_SEEDS = 1000
 SCREENS = ("phone", "zebra")
+# simulátory chýb obsluhy (každý beží na každej obrazovke) — názov do výpisu a súbor testu
+SIMULATORS = (
+    ("vychystávanie", "test/operator_monkey_test.dart"),
+    ("inventúra", "test/count_monkey_test.dart"),
+    ("príjem", "test/receive_monkey_test.dart"),
+)
 
 
 def git(*args):
@@ -88,6 +94,8 @@ def verify(apk):
         problems.append(f"simulátor bežal {stamp.get('monkey_seeds')} behov, treba {FULL_SEEDS}")
     if tuple(stamp.get("monkey_screens", ())) != SCREENS:
         problems.append(f"simulátor nebežal na {', '.join(SCREENS)}")
+    if missing := [f for _, f in SIMULATORS if f not in stamp.get("monkey_simulators", ())]:
+        problems.append(f"nebežali simulátory {', '.join(missing)}")
     if subprocess.run(["git", "merge-base", "--is-ancestor", stamp.get("commit", "-"), "origin/main"],
                       cwd=ROOT, capture_output=True).returncode != 0:
         problems.append(f"commit {stamp.get('commit')} nie je na origin/main")
@@ -123,10 +131,12 @@ def main(argv=None):
         step("analyze", [FLUTTER, "analyze"]),
         step("testy aplikácie", [FLUTTER, "test"]),
     ]
-    for screen in SCREENS:
-        done.append(step(f"simulátor chýb obsluhy, {screen} ({a.seeds} behov od {base + 1})",
-                         [FLUTTER, "test", "test/operator_monkey_test.dart"],
-                         {"MONKEY_SEEDS": str(a.seeds), "MONKEY_SEED_BASE": str(base), "MONKEY_SCREEN": screen}))
+    for name, test in SIMULATORS:
+        for screen in SCREENS:
+            done.append(step(f"simulátor chýb obsluhy {name}, {screen} ({a.seeds} behov od {base + 1})",
+                             [FLUTTER, "test", test],
+                             {"MONKEY_SEEDS": str(a.seeds), "MONKEY_SEED_BASE": str(base), "MONKEY_SCREEN": screen,
+                              "MONKEY_STATS": "1"}))
     if a.no_apk:
         print("\nBRÁNA OTVORENÁ (bez APK).")
         return
@@ -137,7 +147,8 @@ def main(argv=None):
     stamp = {"commit": commit, "apk": str(APK.relative_to(ROOT)), "size": len(data),
              "sha256": hashlib.sha256(data).hexdigest(), "flutter": have,
              "pubspec_lock_sha256": sha256(APP / "pubspec.lock"), "monkey_seeds": a.seeds,
-             "monkey_seed_base": base, "monkey_screens": list(SCREENS), "steps": done,
+             "monkey_seed_base": base, "monkey_screens": list(SCREENS),
+             "monkey_simulators": [f for _, f in SIMULATORS], "steps": done,
              "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     STAMP.parent.mkdir(exist_ok=True)
     STAMP.write_text(json.dumps(stamp, indent=2, ensure_ascii=False), encoding="utf-8")
