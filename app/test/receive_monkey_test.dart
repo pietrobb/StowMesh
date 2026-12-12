@@ -32,6 +32,7 @@ const _regressionSeeds = <int>[
   30, // 12.12.2026: S01 a scan while the date picker is open vanishes
   6, // 12.12.2026: S02 the receipt opened while its answer got lost: no lines, no Retry
   10, // 12.12.2026: S03 a receipt written while the reload after it is lost: only the network error
+  739383, // 12.12.2026: S05 receiving into a receipt closed meanwhile: every receipt refused
 ];
 
 /// What came in the delivery, by line: 10 brake pads (line 61), 4 filters of 5 (line 62).
@@ -241,6 +242,12 @@ class _Receiver extends Operator {
         await type('${(_came[want]! - received(want)).round()}');
         await tap('recv.confirm');
         want = null;
+        if ((banner ?? '').contains('je closed')) {
+          // known finding S05: the receipt was closed meanwhile (the answer to "close" got lost, the list did not
+          // reload) — every receipt is refused "Príjemka PR-7 je closed"; the careful receiver goes back to the list
+          log.add('  known finding S05: "${banner ?? '-'}" — back to the list');
+          await back();
+        }
       } else if (stage == 'item') {
         final missing = [for (final l in _came.keys) if (received(l) < _came[l]!) l];
         if (missing.isEmpty) {

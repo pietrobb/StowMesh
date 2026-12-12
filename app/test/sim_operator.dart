@@ -308,11 +308,13 @@ class Operator {
     await tester.pump(const Duration(milliseconds: 600)); // the person only waits
     if (busy && !has('work.wait')) violation = 'busy for 0.6 s without "waiting for the server"';
     for (var i = 2 + rnd.nextInt(3); i > 0; i--) {
-      final wasBusy = busy;
+      final wasBusy = busy, sent = server.commands.length;
       await press(rnd.nextInt(4));
       await tester.pump();
       await tester.pump();
-      if (wasBusy && busy && !has('work.wait')) violation = 'pressed while busy, no sign of waiting';
+      // the answer may come just before the press: then the press is a new step, not a press while busy
+      final fresh = server.commands.length > sent;
+      if (wasBusy && busy && !fresh && !has('work.wait')) violation = 'pressed while busy, no sign of waiting';
       await tester.pump(Duration(milliseconds: 100 + rnd.nextInt(400)));
     }
     await settle();

@@ -164,4 +164,42 @@ void main() {
       );
     });
   }, skip: 'nález S04 — oprava v main');
+
+  // S05 (receive simulator): the receiver closes the receipt, it is closed on the server but the answer is lost
+  // (Retry). They press Back; the list does not load (a 500 page) and still shows PR-7. They open it again and go on
+  // receiving: every receipt is refused with "Príjemka PR-7 je closed" (the status word in English), and nothing says
+  // the receipt was closed meanwhile. The same as S04 in counting.
+  group('S05', () {
+    testWidgets('S05 receiving into a receipt closed meanwhile leads back to the list instead of a refusal each', (
+      tester,
+    ) async {
+      final hub = ScanHub();
+      final server = await _receipt(tester, hub);
+      await scan(tester, hub, 'RAMPA');
+      for (final (code, qty) in [('8580000000001', '10'), ('8580000000099', '5')]) {
+        await scan(tester, hub, code);
+        await typeOnKeypad(tester, qty);
+        await key(tester, LogicalKeyboardKey.enter);
+      }
+      server.loseNextAnswer = true; // the receipt is closed, the answer is lost
+      await tester.tap(find.byKey(const Key('recv.close')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('work.retry')), findsOneWidget);
+      server.failNext = (500, '<html><body>Internal Server Error</body></html>'); // the list does not load
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('recv.order.7'))); // from the list that did not reload
+      await tester.pumpAndSettle();
+      await scan(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '1');
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(server.lastRefusal, contains('je closed'));
+      expect(
+        find.byType(ReceiveOrderScreen),
+        findsNothing,
+        reason: 'still receiving into the closed receipt, the screen says "${message(tester)}"',
+      );
+    });
+  }, skip: 'nález S05 — oprava v main');
 }
