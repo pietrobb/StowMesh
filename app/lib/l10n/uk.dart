@@ -142,6 +142,7 @@ const Map<String, String> uk = {
   'recv.undo': 'Скасувати останнє сканування ({qty} {uom} {sku})',
   'recv.undo_q': 'Скасувати {qty} {uom} {sku}? Лише при помилковому скануванні.',
   'recv.undone': 'Останнє сканування скасовано',
+  'recv.damaged_to': 'Пошкоджений – у карантин {place}',
   'recv.close': 'Закрити приймання',
   'recv.diff_q': 'Прийняті кількості відрізняються від приймання:',
   'recv.diff_line': '{sku}: прийнято {received}, очікувалось {expected}',

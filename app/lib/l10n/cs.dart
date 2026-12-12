@@ -142,6 +142,7 @@ const Map<String, String> cs = {
   'recv.undo': 'Vrátit poslední sken ({qty} {uom} {sku})',
   'recv.undo_q': 'Vrátit {qty} {uom} {sku}? Jen při chybném skenu.',
   'recv.undone': 'Poslední sken byl vrácen',
+  'recv.damaged_to': 'Poškozené – do karantény {place}',
   'recv.close': 'Uzavřít příjemku',
   'recv.diff_q': 'Přijatá množství se liší od příjemky:',
   'recv.diff_line': '{sku}: přijato {received}, čekalo se {expected}',

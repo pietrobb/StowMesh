@@ -142,6 +142,7 @@ const Map<String, String> nl = {
   'recv.undo': 'Laatste scan terugnemen ({qty} {uom} {sku})',
   'recv.undo_q': '{qty} {uom} {sku} terugnemen? Alleen bij een verkeerde scan.',
   'recv.undone': 'Laatste scan teruggenomen',
+  'recv.damaged_to': 'Beschadigd – naar quarantaine {place}',
   'recv.close': 'Ontvangst afsluiten',
   'recv.diff_q': 'Ontvangen aantallen wijken af van de ontvangst:',
   'recv.diff_line': '{sku}: ontvangen {received}, verwacht {expected}',

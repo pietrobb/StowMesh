@@ -430,6 +430,45 @@ class QtyHero extends StatelessWidget {
   }
 }
 
+/// Yellow-black stripes: damaged goods, quarantine.
+class DamagedPill extends StatelessWidget {
+  const DamagedPill({super.key, this.expand = false});
+
+  final bool expand;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.stowColors;
+    final t = App.of(context).t;
+    final pill = CustomPaint(
+      painter: const QuarantineStripesPainter(),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Container(
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(color: c.onQuarantine, borderRadius: BorderRadius.circular(8)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.heart_broken, size: 22, color: c.quarantine),
+            const SizedBox(width: 6),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(t('ret.cond.damaged').toUpperCase(),
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: 0.6, color: c.quarantine)),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(StowSizes.radiusButton),
+      child: expand ? SizedBox.expand(child: pill) : pill,
+    );
+  }
+}
+
 enum StepMark { todo, current, done, warn, error }
 
 /// Progress of the steps: a bar and a word for every step.

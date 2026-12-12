@@ -142,6 +142,7 @@ const Map<String, String> hu = {
   'recv.undo': 'Utolsó beolvasás visszavonása ({qty} {uom} {sku})',
   'recv.undo_q': 'Visszavonod: {qty} {uom} {sku}? Csak hibás beolvasásnál.',
   'recv.undone': 'Az utolsó beolvasás visszavonva',
+  'recv.damaged_to': 'Sérült – karanténba: {place}',
   'recv.close': 'Bevételezés lezárása',
   'recv.diff_q': 'Az átvett mennyiségek eltérnek a bizonylattól:',
   'recv.diff_line': '{sku}: átvéve {received}, várt {expected}',

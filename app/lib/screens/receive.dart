@@ -124,14 +124,16 @@ class RecvLine {
   bool get usable => const ['open', 'partial', 'complete'].contains(status);
 }
 
-enum RecvStage { place, item, qty }
+enum RecvStage { place, item, qty, quarantine }
 
-/// The receiving place (ramp) stays chosen for the next receipt.
+/// The receiving place (ramp) and the quarantine for damaged goods stay chosen for the next receipt.
 int? _rampId;
 String? _rampCode;
+int? _quarId;
+String? _quarCode;
 
 @visibleForTesting
-void forgetReceivingPlace() => _rampId = _rampCode = null;
+void forgetReceivingPlace() => _rampId = _rampCode = _quarId = _quarCode = null;
 
 /// Receiving one receipt: the receiving place, then item and quantity (optionally into a tag, with a FIFO date).
 /// More or less than expected is fine — the differences are confirmed when the receipt is closed.
@@ -152,6 +154,8 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
   String? _tag;
   DateTime? _fifo;
   DateTime? _bestBefore; // expiry date from the package, per item (the line)
+  bool _damaged = false; // this scan arrived damaged: into quarantine, on hold (Z67)
+  bool _confirmAfterPlace = false; // the quarantine is scanned as part of confirming
   ({int stockId, String qty, String sku, String uom})? _last; // last scan, can be taken back
   List<dynamic>? _differences; // close refused: lines with a difference to confirm
   final _qty = TextEditingController();
@@ -200,6 +204,8 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         } else {
           guard(() => _scanItem(code));
         }
+      case RecvStage.quarantine:
+        guard(() => _scanQuarantine(code.toUpperCase()));
     }
   }
 
@@ -219,6 +225,19 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     ok();
   }
 
+  Future<void> _scanQuarantine(String code) async {
+    final r = await _get('/v1/locations', {'code': code});
+    final loc = (r['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] != 'tag').firstOrNull;
+    if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
+    if (loc['kind'] != 'quarantine') return fail(t('ret.need_quarantine', {'code': code}));
+    _quarId = loc['location_id'] as int;
+    _quarCode = code;
+    setState(() => _stage = RecvStage.qty);
+    if (!_confirmAfterPlace) return ok(); // only the place changed
+    _confirmAfterPlace = false;
+    await _confirm();
+  }
+
   Future<void> _scanItem(String code) async {
     final r = await _get('/v1/items', {'code': code});
     final ids = {for (final x in r['rows'] as List) (x as Map<String, dynamic>)['item_id']};
@@ -232,6 +251,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     _line = l;
     _tag = null;
     _bestBefore = null;
+    _damaged = false;
     _qty.clear(); // count what came, do not confirm the paper
     _stage = RecvStage.qty;
     ok();
@@ -253,10 +273,16 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     final l = _line!;
     final q = parseQty(_qty.text);
     if (q == null) return fail(t('pick.bad_qty'));
+    if (_damaged && _quarId == null) {
+      _confirmAfterPlace = true;
+      setState(() => _stage = RecvStage.quarantine);
+      return ok();
+    }
     await _send(WorkStep('receive', {
       'inbound_line_id': l.id,
       'qty': formatQty(q.toString()),
-      'location_id': _rampId,
+      'location_id': _damaged ? _quarId : _rampId,
+      if (_damaged) 'condition': 'damaged',
       'tag_code': ?_tag,
       if (_fifo != null) 'fifo_date': isoDate(_fifo!),
       if (_bestBefore != null) 'best_before': isoDate(_bestBefore!),
@@ -295,6 +321,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       _differences = (e.data as Map)['lines'] as List?;
       error = null; // the question explains it
     }
+    if (e.code == 'quarantine_required') _quarId = _quarCode = null; // the place is no longer a quarantine
   }
 
   Future<void> _send(WorkStep step) async {
@@ -316,6 +343,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
           'total': formatQty(total.toString()), 'expected': formatQty(l.expected.toString()),
         });
         if (total > l.expected) text = '$text ${t('recv.over', {'n': formatQty((total - l.expected).toString())})}';
+        if (step.args['condition'] == 'damaged') text = '$text ${t('recv.damaged_to', {'place': _quarCode})}';
         await _reloadThen(text);
       case 'correct_receipt':
         _last = null;
@@ -327,6 +355,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
     setState(() {
       _line = null;
       _tag = null;
+      _damaged = false;
       _stage = RecvStage.item;
     });
     await guard(_load);
@@ -343,6 +372,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         RecvStage.place => t('recv.scan_place'),
         RecvStage.item => t('recv.scan_item'),
         RecvStage.qty => t('recv.enter_qty'),
+        RecvStage.quarantine => t('ret.scan_quarantine'),
       };
 
   ScanBar _scanBar() => switch (_stage) {
@@ -350,6 +380,8 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         RecvStage.item => ScanBar(prompt: _prompt(), kind: ScanKind.article, title: t('recv.lines_title')),
         RecvStage.qty => ScanBar(prompt: _prompt(), kind: ScanKind.count, title: _line?.sku ?? '',
             hint: t('recv.hint_qty')),
+        RecvStage.quarantine =>
+          ScanBar(prompt: _prompt(), kind: ScanKind.location, title: t('ret.l.quarantine')),
       };
 
   @override
@@ -382,7 +414,7 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       body: ListView(
         padding: const EdgeInsets.all(StowSizes.screenPadding),
         children: [
-          if (_stage == RecvStage.qty && line != null) _entry(line),
+          if ((_stage == RecvStage.qty || _stage == RecvStage.quarantine) && line != null) _entry(line),
           if (_lines != null) ...[
             const SizedBox(height: 16),
             FieldLabel(t('recv.lines_title')),
@@ -392,12 +424,18 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
         ],
       ),
       secondary: [
-        if (_stage == RecvStage.qty)
+        if (_stage == RecvStage.qty || _stage == RecvStage.quarantine)
           OutlinedButton.icon(
             key: const Key('recv.cancel'),
             onPressed: blocked ? null : () => setState(() {
+              if (_stage == RecvStage.quarantine) { // back to the quantity, still damaged
+                _stage = RecvStage.qty;
+                _confirmAfterPlace = false;
+                return;
+              }
               _line = null;
               _tag = null;
+              _damaged = false;
               _stage = RecvStage.item;
             }),
             icon: const Icon(Icons.close),
@@ -481,6 +519,33 @@ class _ReceiveOrderScreenState extends State<ReceiveOrderScreen> with ScanListen
       if (_tag != null) checkLine(true, t('put.new_tag', {'tag': _tag})),
       const SizedBox(height: 12),
       QtyField(controller: _qty, uom: l.uom, fieldKey: const Key('recv.qty')),
+      const SizedBox(height: 10),
+      SizedBox(
+        height: 56,
+        width: double.infinity,
+        child: _damaged
+            ? InkWell(
+                key: const Key('recv.damaged'),
+                onTap: blocked ? null : () => setState(() => _damaged = false),
+                child: const DamagedPill(expand: true),
+              )
+            : OutlinedButton.icon(
+                key: const Key('recv.damaged'),
+                onPressed: blocked ? null : () => setState(() => _damaged = true),
+                icon: const Icon(Icons.heart_broken_outlined),
+                label: Text(t('ret.cond.damaged')),
+              ),
+      ),
+      if (_damaged && _quarCode != null)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: const Key('recv.quarantine'),
+            icon: const Icon(Icons.shelves),
+            onPressed: blocked ? null : () => setState(() => _stage = RecvStage.quarantine),
+            label: Text(t('recv.damaged_to', {'place': _quarCode})),
+          ),
+        ),
       const SizedBox(height: 8),
       Align(
         alignment: Alignment.centerLeft,

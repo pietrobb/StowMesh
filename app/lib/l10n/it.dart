@@ -142,6 +142,7 @@ const Map<String, String> it = {
   'recv.undo': 'Annulla l’ultima lettura ({qty} {uom} {sku})',
   'recv.undo_q': 'Annullare {qty} {uom} {sku}? Solo per una lettura sbagliata.',
   'recv.undone': 'Ultima lettura annullata',
+  'recv.damaged_to': 'Danneggiato – in quarantena {place}',
   'recv.close': 'Chiudi il ricevimento',
   'recv.diff_q': 'Le quantità ricevute differiscono dal ricevimento:',
   'recv.diff_line': '{sku}: ricevuti {received}, previsti {expected}',

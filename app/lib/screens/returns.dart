@@ -551,7 +551,7 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
         Row(children: [
           QtyHero(formatQty(_qty.text.replaceAll(',', '.')), uom, size: 40),
           const SizedBox(width: 12),
-          if (_condition == 'damaged') Flexible(child: SizedBox(height: 52, child: _damagedPill(expand: true))),
+          if (_condition == 'damaged') const Flexible(child: SizedBox(height: 52, child: DamagedPill(expand: true))),
           if (_condition != 'damaged') Text(t('ret.cond.sellable'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
         ]),
         const SizedBox(height: 6),
@@ -592,7 +592,7 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
                 ? InkWell(
                     key: const Key('ret.cond.damaged'),
                     onTap: blocked ? null : () => setState(() => _condition = 'damaged'),
-                    child: _damagedPill(expand: true),
+                    child: const DamagedPill(expand: true),
                   )
                 : OutlinedButton.icon(
                     key: const Key('ret.cond.damaged'),
@@ -652,34 +652,4 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
     ]);
   }
 
-  /// Yellow-black stripes: damaged goods, quarantine.
-  Widget _damagedPill({bool expand = false}) {
-    final c = context.stowColors;
-    final pill = CustomPaint(
-      painter: const QuarantineStripesPainter(),
-      child: Padding(
-        padding: const EdgeInsets.all(4),
-        child: Container(
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(color: c.onQuarantine, borderRadius: BorderRadius.circular(8)),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.heart_broken, size: 22, color: c.quarantine),
-            const SizedBox(width: 6),
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(t('ret.cond.damaged').toUpperCase(),
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: 0.6, color: c.quarantine)),
-              ),
-            ),
-          ]),
-        ),
-      ),
-    );
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(StowSizes.radiusButton),
-      child: expand ? SizedBox.expand(child: pill) : pill,
-    );
-  }
 }

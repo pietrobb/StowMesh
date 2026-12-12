@@ -142,6 +142,7 @@ const Map<String, String> pl = {
   'recv.undo': 'Cofnij ostatni skan ({qty} {uom} {sku})',
   'recv.undo_q': 'Cofnąć {qty} {uom} {sku}? Tylko przy błędnym skanie.',
   'recv.undone': 'Ostatni skan cofnięty',
+  'recv.damaged_to': 'Uszkodzony – do kwarantanny {place}',
   'recv.close': 'Zamknij przyjęcie',
   'recv.diff_q': 'Przyjęte ilości różnią się od przyjęcia:',
   'recv.diff_line': '{sku}: przyjęto {received}, oczekiwano {expected}',

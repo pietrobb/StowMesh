@@ -143,6 +143,7 @@ const Map<String, String> en = {
   'recv.undo': 'Take back the last scan ({qty} {uom} {sku})',
   'recv.undo_q': 'Take back {qty} {uom} {sku}? Use it for a wrong scan only.',
   'recv.undone': 'The last scan was taken back',
+  'recv.damaged_to': 'Damaged — into quarantine {place}',
   'recv.close': 'Close the receipt',
   'recv.diff_q': 'Received quantities differ from the receipt:',
   'recv.diff_line': '{sku}: received {received}, expected {expected}',

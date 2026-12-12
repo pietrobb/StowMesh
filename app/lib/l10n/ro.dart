@@ -142,6 +142,7 @@ const Map<String, String> ro = {
   'recv.undo': 'Anulează ultima scanare ({qty} {uom} {sku})',
   'recv.undo_q': 'Anulezi {qty} {uom} {sku}? Doar pentru o scanare greșită.',
   'recv.undone': 'Ultima scanare a fost anulată',
+  'recv.damaged_to': 'Deteriorat – în carantină {place}',
   'recv.close': 'Închide recepția',
   'recv.diff_q': 'Cantitățile recepționate diferă de recepție:',
   'recv.diff_line': '{sku}: recepționat {received}, așteptat {expected}',

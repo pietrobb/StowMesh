@@ -593,12 +593,20 @@ class FakeServer {
         s['qty'] = '$left';
         result = {'from_stock_id': s['stock_id'], 'to_location_id': b['to_location_id'], 'qty': b['qty']};
       case 'receive':
+        final cond = b['condition'] ?? 'sellable';
+        if (cond != 'sellable' && cond != 'damaged') {
+          return _json(409, {'error': 'bad_condition', 'message': 'Stav tovaru je sellable alebo damaged'});
+        }
+        if (cond == 'damaged' && b['location_id'] != 106) {   // like the server (Z67): damaged only into quarantine
+          return _json(409, {'error': 'quarantine_required', 'message': 'Poškodený tovar patrí do karantény'});
+        }
         final q = num.parse('${b['qty']}');
         final stockId = 900 + receipts.length;
         receipts[stockId] = (b['inbound_line_id'] as int, q);
         _addReceived(b['inbound_line_id'] as int, q);
         final l = _line(b['inbound_line_id'] as int);
-        result = {'stock_id': stockId, 'qty_received': l['qty_received'], 'line_status': l['status']};
+        result = {'stock_id': stockId, 'qty_received': l['qty_received'], 'line_status': l['status'], 'condition': cond,
+                  'hold': cond == 'damaged' ? 'DAMAGED' : null};
       case 'correct_receipt':
         final (lineId, q) = receipts[b['stock_id']]!;
         _addReceived(lineId, -q);

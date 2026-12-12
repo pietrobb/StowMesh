@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
@@ -6,7 +7,7 @@ import 'package:stowmesh_scanner/widgets/scan_bar.dart';
 import 'package:stowmesh_scanner/screens/receive.dart';
 
 import 'fake_server.dart';
-import 'review_helpers.dart' show typeOnKeypad;
+import 'review_helpers.dart' show key, typeOnKeypad;
 
 /// Logged-in receiver on the list of receipts.
 Future<(FakeServer, ScanHub)> openReceiving(WidgetTester tester) async {
@@ -112,5 +113,59 @@ void main() {
     await tap(tester, 'recv.order.7');
     expect(prompt(tester), 'Naskenuj artikel z príjemky');                 // no need to scan the ramp again
     expect(server.sent('receive'), isEmpty);
+  });
+
+  testWidgets('damaged on arrival: into quarantine on hold, the quarantine is remembered (Z67)', (tester) async {
+    final (server, hub) = await openReceiving(tester);
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'RAMPA');
+    await scan(tester, hub, '8580000000099');
+    await typeOnKeypad(tester, '2');
+    await tap(tester, 'recv.damaged');
+    await key(tester, LogicalKeyboardKey.enter);                            // confirm asks for the quarantine first
+    expect(prompt(tester), 'Naskenuj miesto karantény');
+    expect(server.sent('receive'), isEmpty);
+    await scan(tester, hub, 'RAMPA');
+    expect(message(tester), 'Poškodený tovar patrí iba do karantény — RAMPA nie je karanténa');
+    expect(server.sent('receive'), isEmpty);
+    await scan(tester, hub, 'KARANTENA');                                   // the scan finishes the confirm
+    final dmg = server.sent('receive').single;
+    expect((dmg['inbound_line_id'], dmg['qty'], dmg['location_id'], dmg['condition']), (62, '2', 106, 'damaged'));
+    expect(message(tester), 'Prijaté 2 ks FIL-200 — spolu 2 z 5 Poškodený — do karantény KARANTENA');
+
+    await scan(tester, hub, '8580000000099');                                // the rest is fine: to the ramp
+    expect(find.byKey(const Key('recv.quarantine')), findsNothing);         // not damaged by default
+    await typeOnKeypad(tester, '3');
+    await key(tester, LogicalKeyboardKey.enter);
+    final good = server.sent('receive').last;
+    expect((good['qty'], good['location_id'], good.containsKey('condition')), ('3', 103, false));
+
+    await scan(tester, hub, '8580000000099');                                // damaged again: no second scan
+    await typeOnKeypad(tester, '1');
+    await tap(tester, 'recv.damaged');
+    expect(find.text('Poškodený — do karantény KARANTENA'), findsOneWidget);
+    await key(tester, LogicalKeyboardKey.enter);
+    final again = server.sent('receive').last;
+    expect((again['qty'], again['location_id'], again['condition']), ('1', 106, 'damaged'));
+    expect(server.sent('receive'), hasLength(3));
+  });
+
+  testWidgets('damaged switched off again goes to the ramp; cancel in the quarantine step keeps the quantity',
+      (tester) async {
+    final (server, hub) = await openReceiving(tester);
+    await tap(tester, 'recv.order.7');
+    await scan(tester, hub, 'RAMPA');
+    await scan(tester, hub, '8580000000099');
+    await typeOnKeypad(tester, '4');
+    await tap(tester, 'recv.damaged');
+    await key(tester, LogicalKeyboardKey.enter);
+    expect(prompt(tester), 'Naskenuj miesto karantény');
+    await tap(tester, 'recv.cancel');                                       // back to the quantity, nothing sent
+    expect(prompt(tester), 'Spočítaj a zadaj počet (môžeš naskenovať aj nálepku)');
+    expect(tester.widget<TextField>(find.byKey(const Key('recv.qty'))).controller!.text, '4');
+    await tap(tester, 'recv.damaged');                                      // not damaged after all
+    await key(tester, LogicalKeyboardKey.enter);
+    final r = server.sent('receive').single;
+    expect((r['qty'], r['location_id'], r.containsKey('condition')), ('4', 103, false));
   });
 }
