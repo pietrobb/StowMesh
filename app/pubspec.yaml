@@ -2,7 +2,7 @@ name: stowmesh_scanner
 description: "Stowmesh warehouse scanner app"
 publish_to: 'none'
 
-version: 0.1.0+5
+version: 0.1.0+6
 
 environment:
   sdk: ^3.10.7

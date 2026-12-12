@@ -1,5 +1,5 @@
 /// Version of the app, the same as `version:` in pubspec.yaml (a test keeps them equal).
-const appVersion = '0.1.0+5';
+const appVersion = '0.1.0+6';
 
 /// Commit the APK was built from: `flutter build apk --dart-define=STOWMESH_COMMIT=<sha>`.
 const appCommit = String.fromEnvironment('STOWMESH_COMMIT');
