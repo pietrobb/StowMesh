@@ -32,6 +32,23 @@ moves (a lost answer, a lost reload, a step lost on the way, a 500 page, slow Wi
 presses, the weighted choice and the table of states. The fake server (`fake_server.dart`) refuses in counting and
 receiving what the real one refuses (`stowmesh/counting.py`, `stowmesh/receipt.py`).
 
+## Last measured
+
+1000 seeds from base 555101 (commit 823aa5d) plus the regression seeds, Flutter 3.38.6: all runs passed.
+
+| State | count, phone | count, Zebra | receive, phone | receive, Zebra |
+|---|---:|---:|---:|---:|
+| place | 8.9 % | 8.8 % | 5.7 % | 5.8 % |
+| item | 36.1 % | 37.5 % | 39.5 % | 41.0 % |
+| quantity | 47.8 % | 46.6 % | 39.2 % | 41.2 % |
+| question | 8.2 % | 8.6 % | 6.6 % | 7.0 % |
+| Retry | 16.9 % | 17.0 % | 15.1 % | 15.9 % |
+| list (not required) | 7.1 % | 7.1 % | 11.4 % | 12.0 % |
+| date picker (not required) | — | — | 4.2 % | 0 |
+
+On the Zebra screen the date buttons of receiving sit below the fold of the quantity step, so the careless receiver
+never opens the date picker there (S01 is met on the phone only).
+
 ## Findings
 
 A fault the simulator finds becomes a test in `found_by_sim_test.dart`, red until the fix, skipped with
