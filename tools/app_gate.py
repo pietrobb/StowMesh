@@ -10,7 +10,7 @@ obsluhy s MONKEY_SEEDS behmi (predvolene 1000) na telefóne a znova na obrazovke
 commitu → strom app/ je stále čistý (testy nesmú zmeniť pubspec.lock) → flutter build apk --release so
 STOWMESH_COMMIT. APK sa staví iba z čistého stromu app/, aby verzia v aplikácii zodpovedala commitu. Na zariadenie
 (server) sa nahráva iba APK, ktoré prejde --verify: jeho SHA-256 je v build/app_gate.json s plným počtom behov
-simulátora a commit je na origin/main (recenzia v16, G1/G2/G4/T9).
+simulátora a commit je na origin/main.
 """
 import argparse
 import hashlib

@@ -1,4 +1,4 @@
-"""Brána pred APK (tools/app_gate.py), recenzia v16 G1/G2/T9: pripnutý Flutter, preskočené testy, semienka, --verify."""
+"""Brána pred APK (tools/app_gate.py): pripnutý Flutter, preskočené testy, semienka, --verify."""
 import json
 import re
 from pathlib import Path

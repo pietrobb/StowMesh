@@ -7,7 +7,7 @@ import 'package:stowmesh_scanner/ui_log.dart';
 import 'fake_server.dart';
 import 'pick_test.dart' show openOrder, prompt, scan;
 
-/// Pilot 12.12.2026 (Peter, video of the first test): the picker tapped three or four times before the reader
+/// Pilot 12.12.2026 (video of the first test): the picker tapped three or four times before the reader
 /// reacted. While a step is on the way the buttons are off and scans and keys are not taken — that must never look
 /// like a frozen app: after a short moment the screen says it waits for the server (with the seconds), and anything
 /// done meanwhile shows it at once and is recorded, instead of disappearing without a sign.
