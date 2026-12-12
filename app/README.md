@@ -99,10 +99,14 @@ The gate runs only on the Flutter version in `app/.flutter-version` (CI uses the
 as in `pubspec.lock`, and refuses a skipped test. The tests include `test/operator_mistakes_test.dart` (mistakes
 found on real devices, each a scenario that first failed), `test/review_v16_test.dart` (situations from the review
 of the tests: lost answers, the keypad on every screen, the Zebra screen), `test/operator_monkey_test.dart` (a
-careless picker: random wrong scans, double taps, keypad keys and answers, then a careful picker who must finish the
-order — it must never get stuck, throw, or show a refusal without a message) and `test/zebra_layout_test.dart`
-(every picking step whole on a 480×800 scanner). The simulator runs 1000 seeds on a phone and 1000 on the Zebra
-screen; the seeds move with the commit, so every version meets new runs. A mistake a worker finds becomes a new
+careless picker: random wrong scans, double taps, gloves beside a button, "not found", closing the parcel, Back,
+lost answers and reloads, 500 pages, replans, a second action before the first is answered; then a careful picker
+who must finish the order — it must never get stuck, throw, or show a refusal without a red message, and at the end
+every written pick came from where the goods lie into a parcel of the order, and each question was answered once)
+and `test/zebra_layout_test.dart` (every picking step whole on a 480×800 scanner). The simulator starts in a random
+step, weights the moves by what the screen shows and prints how its moves fell on the states (parcel, place, item,
+quantity, question, Retry); with 100+ seeds a state under 3 % fails the run. It runs 1000 seeds on a phone and 1000
+on the Zebra screen; the seeds move with the commit, so every version meets new runs. A mistake a worker finds becomes a new
 scenario before it is fixed. The gate builds only from committed `app/`, checks again after the tests that nothing
 in `app/` changed, and writes the commit, the Flutter version, the hash of `pubspec.lock` and the SHA-256 of the APK
 into `build/app_gate.json`; upload only an APK that passes `--verify`.

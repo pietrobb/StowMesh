@@ -151,13 +151,19 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// Called after the server refused a step (e.g. reload when the task is already closed).
   Future<void> onRejected(ApiException e) async {}
 
-  /// Sends the pending step again.
+  /// Sends the pending step again (or loads again what the screen could not load, see [canReload]).
   Future<void> retry();
 
+  /// The screen has nothing to work with because its load failed: the error keeps "Retry", which loads again.
+  bool get canReload => false;
+
   /// Error (red block), warning (orange) or success (green) above what to scan.
-  Widget banner(Color color, Color fg, IconData icon, String text, {bool withRetry = false}) {
+  /// [kind] ('error' | 'warn' | 'ok') is the key of the block (work.error …), so a test can tell a refusal from a
+  /// green "done" (review v16 T8); the text keeps the key work.message.
+  Widget banner(Color color, Color fg, IconData icon, String text, {bool withRetry = false, String kind = 'error'}) {
     final small = isCompact(context);
     return Material(
+        key: Key('work.$kind'),
         color: color,
         child: Padding(
           padding: small ? const EdgeInsets.fromLTRB(10, 6, 8, 6) : const EdgeInsets.fromLTRB(18, 14, 12, 14),
@@ -190,25 +196,28 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   List<Widget> messages(ThemeData theme) {
     final c = theme.extension<StowColors>()!;
     // a step without an answer always keeps "Retry" on screen, whatever cleared the error text meanwhile
-    final text = error ?? (pending != null ? t('err.network') : null);
+    final again = pending != null || canReload;
+    final text = error ?? (again ? t('err.network') : null);
     return [
-      if (text != null) banner(c.errorBlock, Colors.white, Icons.error, text, withRetry: pending != null),
+      if (text != null) banner(c.errorBlock, Colors.white, Icons.error, text, withRetry: again),
       if (info != null && text == null)
         infoWarn
-            ? banner(c.warnContainer, c.onWarnContainer, Icons.warning, info!)
-            : banner(c.doneBlock, Colors.white, Icons.check_circle, info!),
+            ? banner(c.warnContainer, c.onWarnContainer, Icons.warning, info!, kind: 'warn')
+            : banner(c.doneBlock, Colors.white, Icons.check_circle, info!, kind: 'ok'),
     ];
   }
 
   /// Yes/no question in a panel at the bottom, under the thumb; it cannot be dismissed without an answer.
-  Future<bool?> askYesNo(String text, {IconData icon = Icons.help}) => showModalBottomSheet<bool>(
+  /// [careful]: see [PadAnswer.careful].
+  Future<bool?> askYesNo(String text, {IconData icon = Icons.help, bool careful = false}) =>
+      showModalBottomSheet<bool>(
         context: context,
         isDismissible: false,
         enableDrag: false,
         isScrollControlled: true,
         builder: (ctx) {
           final cs = Theme.of(ctx).colorScheme;
-          return PadAnswer(child: SafeArea(
+          return PadAnswer(careful: careful, child: SafeArea(
             top: false,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
@@ -233,12 +242,14 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
                   ),
                   const SizedBox(width: StowSizes.gapSecondary),
                   Expanded(
-                    child: FilledButton.icon(
-                      key: const Key('ask.yes'),
-                      style: StowTheme.answerYes(),
-                      onPressed: () => Navigator.pop(ctx, true),
-                      icon: const Icon(Icons.check),
-                      label: Text(t('ask.yes').toUpperCase()),
+                    child: Builder(
+                      builder: (inPanel) => FilledButton.icon(
+                        key: const Key('ask.yes'),
+                        style: StowTheme.answerYes(),
+                        onPressed: () => PadAnswer.yes(inPanel),
+                        icon: const Icon(Icons.check),
+                        label: Text(t('ask.yes').toUpperCase()),
+                      ),
                     ),
                   ),
                 ]),

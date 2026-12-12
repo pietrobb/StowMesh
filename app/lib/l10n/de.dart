@@ -214,6 +214,7 @@ const Map<String, String> de = {
   'wait.no_repeat': 'Nicht noch einmal tippen — auf die Antwort warten',
   'ask.answer_first': 'Zuerst die Frage beantworten',
   'ask.answer_first_scan': 'Zuerst die Frage beantworten — der Scan wurde nicht übernommen',
+  'ask.answer_tap': 'Enter gilt hier nicht — tippe Ja oder Nein',
   'pick.close_parcel_q': 'Paket {sscc} schließen? Die nächsten Stücke kommen in ein neues Paket.',
   'login.why.expired': 'Der Server hat dich abgemeldet.',
   'login.why.idle': 'Abgemeldet nach langer Inaktivität.',

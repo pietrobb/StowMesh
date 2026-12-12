@@ -214,6 +214,7 @@ const Map<String, String> hu = {
   'wait.no_repeat': 'Nem kell újra koppintani — várd meg a választ',
   'ask.answer_first': 'Először válaszolj a kérdésre',
   'ask.answer_first_scan': 'Először válaszolj a kérdésre — a szkennelést nem vettem át',
+  'ask.answer_tap': 'Itt az Enter nem válasz — koppints az Igen vagy Nem gombra',
   'pick.close_parcel_q': 'Lezárod a(z) {sscc} csomagot? A következő darabok új csomagba kerülnek.',
   'login.why.expired': 'A szerver kijelentkeztetett.',
   'login.why.idle': 'Kijelentkezve hosszú tétlenség után.',

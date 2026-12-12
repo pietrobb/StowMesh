@@ -20,6 +20,7 @@ class FakeServer {
   final uiBatches = <Map<String, dynamic>>[];
   final commands = <Map<String, dynamic>>[]; // bodies of POST /v1/commands/*, with 'command'
   final _steps = <String, Map<String, dynamic>>{};
+  Map<String, Map<String, dynamic>> get stepResults => _steps; // step id -> the answer the server wrote
   final parcels = <String, Map<String, Object?>>{};
   bool replanFirstPick = false; // first pick waits for a replan (202)
   bool expireFirstPick = false; // the goods at the place of the first pick are expired: replanned to B-05-01

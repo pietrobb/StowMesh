@@ -215,6 +215,7 @@ const Map<String, String> en = {
   'wait.no_repeat': 'No need to tap again — wait for the answer',
   'ask.answer_first': 'Answer the question first',
   'ask.answer_first_scan': 'Answer the question first — the scan was not taken',
+  'ask.answer_tap': 'Enter does not answer here — tap Yes or No',
   'pick.close_parcel_q': 'Close parcel {sscc}? The next pieces go into a new parcel.',
   'login.why.expired': 'The server logged you out.',
   'login.why.idle': 'Logged out after a long idle time.',

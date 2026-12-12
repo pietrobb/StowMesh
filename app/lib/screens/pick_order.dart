@@ -97,9 +97,17 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     }
   }
 
+  /// The rows did not load (lost answer when the document opened): only "Retry" makes sense.
+  @override
+  bool get canReload => _rows == null && !busy;
+
   @override
   void onScan(Scan scan) {
     if (blocked) return;
+    if (_rows == null) {
+      fail(t('err.network')); // without the rows a scan cannot be taken: say so, "Retry" loads them
+      return;
+    }
     final code = scan.code.trim();
     switch (_stage) {
       case PickStage.parcel:
@@ -297,7 +305,10 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   @override
   Future<void> retry() async {
     final step = pending;
-    if (step == null) return;
+    if (step == null) {
+      if (_rows == null && await _load() && mounted) setState(() => error = null);
+      return;
+    }
     await _send(step);
   }
 
@@ -320,7 +331,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
 
   Future<void> _short() async {
     final row = _current!;
-    final yes = await askYesNo(t('pick.short_q', {'sku': row.sku, 'place': row.placeCode}));
+    final yes = await askYesNo(t('pick.short_q', {'sku': row.sku, 'place': row.placeCode}), careful: true);
     if (yes != true || !mounted) return;
     final step = WorkStep('pick_short', {'task_id': row.taskId, 'location_id': row.locationId, 'reason': 'not_found'});
     await _send(step);
@@ -334,6 +345,27 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
 
   /// What happens after a successful step: questions from the server, then the next place.
   Future<void> _after(WorkStep step, Map<String, dynamic> r) async {
+    if (step.command == 'open_parcel') {
+      // only after Retry of a lost answer ([_scanParcel] sends it itself): the parcel is open, take it
+      setState(() {
+        _parcelId = r['parcel_id'] as int;
+        _sscc = step.args['sscc'] as String;
+        _resetPlace();
+      });
+      ok();
+      return;
+    }
+    if (step.command == 'close_parcel') {
+      // a lost answer sent again by Retry ends here too: the closed parcel never stays the current one (simulator)
+      _parcels++;
+      if (_current == null) {
+        Navigator.pop(context);
+        return;
+      }
+      _newParcel();
+      ok();
+      return;
+    }
     final row = _current;
     String? text;
     if (step.command == 'pick' && row != null) {
@@ -411,19 +443,13 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   Future<void> _closeParcel({bool ask = false}) async {
     final id = _parcelId;
     if (id == null) return;
-    if (ask && await askYesNo(t('pick.close_parcel_q', {'sscc': _sscc ?? ''}), icon: Icons.inventory) != true) return;
+    if (ask &&
+        await askYesNo(t('pick.close_parcel_q', {'sscc': _sscc ?? ''}), icon: Icons.inventory, careful: true) !=
+            true) {
+      return;
+    }
     if (!mounted) return;
-    await guard(() async {
-      final r = await run(WorkStep('close_parcel', {'parcel_id': id}));
-      if (r == null || !mounted) return;
-      _parcels++;
-      if (_current == null) {
-        Navigator.pop(context);
-        return;
-      }
-      _newParcel();
-      ok();
-    });
+    await _send(WorkStep('close_parcel', {'parcel_id': id})); // the closing goes on in [_after], also after Retry
   }
 
   void _newParcel() => setState(() {

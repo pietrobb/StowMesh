@@ -214,6 +214,7 @@ const Map<String, String> sk = {
   'wait.no_repeat': 'Netreba ťukať znova — počkaj na odpoveď',
   'ask.answer_first': 'Najprv odpovedz na otázku',
   'ask.answer_first_scan': 'Najprv odpovedz na otázku — sken som nevzal',
+  'ask.answer_tap': 'Tu Enter neplatí — ťukni Áno alebo Nie',
   'pick.close_parcel_q': 'Uzavrieť balík {sscc}? Ďalšie kusy pôjdu do nového balíka.',
   'login.why.expired': 'Server ťa odhlásil.',
   'login.why.idle': 'Odhlásené po dlhej nečinnosti.',

@@ -214,6 +214,7 @@ const Map<String, String> pt = {
   'wait.no_repeat': 'Não é preciso tocar outra vez — espera pela resposta',
   'ask.answer_first': 'Responde primeiro à pergunta',
   'ask.answer_first_scan': 'Responde primeiro à pergunta — a leitura não foi aceite',
+  'ask.answer_tap': 'Aqui Enter não responde — toque em Sim ou Não',
   'pick.close_parcel_q': 'Fechar o volume {sscc}? As próximas peças vão para um volume novo.',
   'login.why.expired': 'O servidor terminou a tua sessão.',
   'login.why.idle': 'Sessão terminada após longa inatividade.',

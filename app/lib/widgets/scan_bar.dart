@@ -167,10 +167,27 @@ mixin ScanListener<W extends StatefulWidget> on State<W> {
 /// Inside a question panel: Enter answers yes, ESC no (the keypad of the device). The question needs an answer:
 /// the system Back does not close it, and a scan while it is open is not taken but said so, with a buzz — the
 /// picker who already walked on to the next place must notice the question (review v16 A3, A7).
+/// A [careful] question (after a button that cannot be undone: "not found", close the parcel) takes "yes" only
+/// from a tap, and not in the first [armAfter]: a slip of the glove followed by the habitual Enter, or by a second
+/// tap where "Later" was a moment ago (now "Yes"), wrote a "not found" (simulator, review v16).
 class PadAnswer extends StatefulWidget {
-  const PadAnswer({super.key, required this.child});
+  const PadAnswer({super.key, required this.child, this.careful = false});
 
   final Widget child;
+  final bool careful;
+
+  static const armAfter = Duration(milliseconds: 700);
+
+  /// "Yes" tapped in the panel around [context]; false when the panel did not take it (a careful one too early).
+  static bool yes(BuildContext context) {
+    final s = context.findAncestorStateOfType<_PadAnswerState>();
+    if (s == null || s._armed) {
+      Navigator.pop(context, true);
+      return true;
+    }
+    s._refuse('early');
+    return false;
+  }
 
   @override
   State<PadAnswer> createState() => _PadAnswerState();
@@ -179,7 +196,15 @@ class PadAnswer extends StatefulWidget {
 class _PadAnswerState extends State<PadAnswer> {
   StreamSubscription<PadKey>? _keys;
   StreamSubscription<Scan>? _scans;
-  String? _refused; // why the last input was not taken: 'scan' or 'back'
+  Timer? _arm;
+  late bool _armed = !widget.careful;
+  String? _refused; // why the last input was not taken: 'scan', 'back', 'enter' or 'early'
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_armed) _arm = Timer(PadAnswer.armAfter, () => _armed = true);
+  }
 
   bool get _onTop => mounted && (ModalRoute.of(context)?.isCurrent ?? true);
 
@@ -196,7 +221,7 @@ class _PadAnswerState extends State<PadAnswer> {
     final hub = App.of(context).scanner;
     _keys ??= hub.keys.listen((k) {
       if (!mounted || !_onTop) return;
-      if (k.kind == PadKind.enter) Navigator.pop(context, true);
+      if (k.kind == PadKind.enter) widget.careful ? _refuse('enter') : Navigator.pop(context, true);
       if (k.kind == PadKind.escape) Navigator.pop(context, false);
     });
     _scans ??= hub.scans.listen((s) {
@@ -206,6 +231,7 @@ class _PadAnswerState extends State<PadAnswer> {
 
   @override
   void dispose() {
+    _arm?.cancel();
     _keys?.cancel();
     _scans?.cancel();
     super.dispose();
@@ -226,7 +252,8 @@ class _PadAnswerState extends State<PadAnswer> {
             color: c.errorBlock,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Text(t(_refused == 'scan' ? 'ask.answer_first_scan' : 'ask.answer_first'),
+              child: Text(t(switch (_refused) { 'scan' => 'ask.answer_first_scan', 'enter' => 'ask.answer_tap',
+                                                 _ => 'ask.answer_first' }),
                   key: const Key('ask.answer_first'),
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white)),

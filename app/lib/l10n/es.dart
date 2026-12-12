@@ -214,6 +214,7 @@ const Map<String, String> es = {
   'wait.no_repeat': 'No hace falta tocar otra vez — espera la respuesta',
   'ask.answer_first': 'Responde primero a la pregunta',
   'ask.answer_first_scan': 'Responde primero a la pregunta — el escaneo no se ha tomado',
+  'ask.answer_tap': 'Aquí Intro no responde — toca Sí o No',
   'pick.close_parcel_q': '¿Cerrar el bulto {sscc}? Las siguientes piezas irán a un bulto nuevo.',
   'login.why.expired': 'El servidor ha cerrado tu sesión.',
   'login.why.idle': 'Sesión cerrada tras un largo tiempo inactivo.',

@@ -214,6 +214,7 @@ const Map<String, String> nl = {
   'wait.no_repeat': 'Niet opnieuw tikken — wacht op het antwoord',
   'ask.answer_first': 'Beantwoord eerst de vraag',
   'ask.answer_first_scan': 'Beantwoord eerst de vraag — de scan is niet genomen',
+  'ask.answer_tap': 'Enter geldt hier niet — tik op Ja of Nee',
   'pick.close_parcel_q': 'Pakket {sscc} sluiten? De volgende stuks gaan in een nieuw pakket.',
   'login.why.expired': 'De server heeft je afgemeld.',
   'login.why.idle': 'Afgemeld na lange inactiviteit.',

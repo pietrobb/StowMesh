@@ -214,6 +214,7 @@ const Map<String, String> fr = {
   'wait.no_repeat': 'Inutile de toucher encore — attends la réponse',
   'ask.answer_first': 'Réponds d\'abord à la question',
   'ask.answer_first_scan': 'Réponds d\'abord à la question — le scan n\'a pas été pris',
+  'ask.answer_tap': 'Ici Entrée ne répond pas — touchez Oui ou Non',
   'pick.close_parcel_q': 'Fermer le colis {sscc} ? Les pièces suivantes iront dans un nouveau colis.',
   'login.why.expired': 'Le serveur t\'a déconnecté.',
   'login.why.idle': 'Déconnecté après une longue inactivité.',

@@ -214,6 +214,7 @@ const Map<String, String> ro = {
   'wait.no_repeat': 'Nu e nevoie să atingi din nou — așteaptă răspunsul',
   'ask.answer_first': 'Răspunde mai întâi la întrebare',
   'ask.answer_first_scan': 'Răspunde mai întâi la întrebare — scanarea nu a fost preluată',
+  'ask.answer_tap': 'Aici Enter nu răspunde — atinge Da sau Nu',
   'pick.close_parcel_q': 'Închizi coletul {sscc}? Următoarele bucăți merg într-un colet nou.',
   'login.why.expired': 'Serverul te-a deconectat.',
   'login.why.idle': 'Deconectat după o inactivitate lungă.',

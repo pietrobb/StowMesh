@@ -9,6 +9,7 @@ import 'package:stowmesh_scanner/screens/receive.dart';
 import 'package:stowmesh_scanner/screens/returns.dart';
 import 'package:stowmesh_scanner/session.dart';
 import 'package:stowmesh_scanner/ui_log.dart';
+import 'package:stowmesh_scanner/widgets/scan_bar.dart' show PadAnswer;
 
 import 'fake_server.dart';
 import 'review_helpers.dart';
@@ -296,6 +297,85 @@ void main() {
       await tester.tap(find.byKey(const Key('ask.no')));
       await tester.pumpAndSettle();
       expect(server.sent('answer_check').single['ok'], false);
+    });
+
+    // R4 simulator (seeds 7117, 7134, 7291): the document opened while the Wi-Fi dropped the answer
+    testWidgets('R4 a document whose rows did not load offers Retry, and a scan does not make it "done"',
+        (tester) async {
+      final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+      await tester.binding.handlePopRoute(); // back to the list
+      await tester.pumpAndSettle();
+      server.loseNextGet = '/v1/work/pick';
+      await tester.tap(find.byKey(const Key('pick.7.A-01-02')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('work.error')), findsOneWidget);
+      await scan(tester, hub, '000000000000000123');
+      expect(prompt(tester), isNot(isEmpty), reason: 'an empty screen without rows, with nothing to do');
+      expect(find.byKey(const Key('work.retry')), findsOneWidget, reason: 'no way to load the rows again');
+      await tester.tap(find.byKey(const Key('work.retry')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('work.error')), findsNothing);
+      await scan(tester, hub, '000000000000000123');
+      expect(prompt(tester), 'Naskenuj miesto A-01-02');
+    });
+
+    // R4 simulator (seed 9824): the answer to "close the parcel" got lost
+    testWidgets('R4 Retry of a closed parcel whose answer got lost finishes the closing', (tester) async {
+      final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+      await scan(tester, hub, '000000000000000123');
+      server.loseNextAnswer = true;
+      await tester.tap(find.byKey(const Key('pick.close_parcel_now')));
+      await tester.pump(PadAnswer.armAfter);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ask.yes')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('work.retry')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('work.retry')));
+      await tester.pumpAndSettle();
+      expect(server.sent('close_parcel'), hasLength(2)); // the same step again
+      expect(prompt(tester), 'Naskenuj štítok balíka', reason: 'the closed parcel is still the current one');
+      expect(find.byKey(const Key('work.error')), findsNothing);
+    });
+
+    testWidgets('R4 Retry of an opened parcel whose answer got lost takes the parcel', (tester) async {
+      final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+      server.loseNextAnswer = true;
+      await scan(tester, hub, '000000000000000123');
+      await tester.tap(find.byKey(const Key('work.retry')));
+      await tester.pumpAndSettle();
+      expect(server.sent('open_parcel'), hasLength(2));
+      expect(prompt(tester), 'Naskenuj miesto A-01-02', reason: 'Retry went through but the parcel was not taken');
+    });
+
+    // R4 simulator: a slip on "not found" / "close", then the habitual Enter wrote it
+    testWidgets('R4 Enter does not answer "not found?" and "close the parcel?", a tap does', (tester) async {
+      final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+      await scan(tester, hub, '000000000000000123');
+      await scan(tester, hub, 'A-01-02');
+      await tester.tap(find.byKey(const Key('pick.short')));
+      await tester.pumpAndSettle();
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(server.sent('pick_short'), isEmpty, reason: 'Enter wrote "not found"');
+      expect(find.byKey(const Key('ask.yes')), findsOneWidget);
+      expect(find.text('Tu Enter neplatí — ťukni Áno alebo Nie'), findsOneWidget);
+      await key(tester, LogicalKeyboardKey.escape); // ESC is "no"
+      expect(find.byKey(const Key('ask.yes')), findsNothing);
+      await tester.tap(find.byKey(const Key('pick.close_parcel_now')));
+      final opened = tester.binding.clock.now();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300)); // the panel slid up
+      await tester.tap(find.byKey(const Key('ask.yes'))); // a second tap at once: where "Later" was is now "Yes"
+      await tester.pumpAndSettle();
+      expect(server.sent('close_parcel'), isEmpty,
+          reason: 'a tap ${tester.binding.clock.now().difference(opened).inMilliseconds} ms after the question '
+              'appeared closed the parcel');
+      expect(find.text('Najprv odpovedz na otázku'), findsOneWidget);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(server.sent('close_parcel'), isEmpty, reason: 'Enter closed the parcel');
+      await tester.pump(PadAnswer.armAfter); // the person reads the question
+      await tester.tap(find.byKey(const Key('ask.yes')));
+      await tester.pumpAndSettle();
+      expect(server.sent('close_parcel'), hasLength(1));
     });
 
     // A4

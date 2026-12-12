@@ -214,6 +214,7 @@ const Map<String, String> pl = {
   'wait.no_repeat': 'Nie trzeba stukać ponownie — poczekaj na odpowiedź',
   'ask.answer_first': 'Najpierw odpowiedz na pytanie',
   'ask.answer_first_scan': 'Najpierw odpowiedz na pytanie — skan nie został przyjęty',
+  'ask.answer_tap': 'Tu Enter nie działa — stuknij Tak lub Nie',
   'pick.close_parcel_q': 'Zamknąć paczkę {sscc}? Kolejne sztuki trafią do nowej paczki.',
   'login.why.expired': 'Serwer cię wylogował.',
   'login.why.idle': 'Wylogowano po długiej bezczynności.',

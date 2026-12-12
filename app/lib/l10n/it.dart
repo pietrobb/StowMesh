@@ -214,6 +214,7 @@ const Map<String, String> it = {
   'wait.no_repeat': 'Non serve toccare di nuovo — attendi la risposta',
   'ask.answer_first': 'Prima rispondi alla domanda',
   'ask.answer_first_scan': 'Prima rispondi alla domanda — la scansione non è stata presa',
+  'ask.answer_tap': 'Qui Invio non risponde — tocca Sì o No',
   'pick.close_parcel_q': 'Chiudere il collo {sscc}? I pezzi successivi andranno in un collo nuovo.',
   'login.why.expired': 'Il server ti ha disconnesso.',
   'login.why.idle': 'Disconnesso dopo una lunga inattività.',
