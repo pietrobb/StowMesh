@@ -41,6 +41,38 @@ Future<(FakeServer, ScanHub, Session, TestClock)> openPick(WidgetTester tester, 
   return (server, hub, session, clock);
 }
 
+/// Logged-in app with the keypad of the reader, on the screen of a menu tile.
+Future<(FakeServer, ScanHub)> openTile(WidgetTester tester, FakeServer server, String tile) async {
+  final session = newSession(server);
+  final hub = ScanHub();
+  await session.start();
+  await session.connect('http://10.0.0.5:8080', deviceToken);
+  await session.login('jano', '1234');
+  await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(Key(tile)));
+  await tester.pumpAndSettle();
+  hub.startKeyboard();
+  addTearDown(hub.dispose);
+  return (server, hub);
+}
+
+/// Types on the keypad of the reader like a person: one key after another, 150 ms apart (review v16 T6: the
+/// tests typed with tester.enterText, which focuses the field itself — the reader does not).
+Future<void> typeOnKeypad(WidgetTester tester, String text) async {
+  const keys = {
+    '0': LogicalKeyboardKey.digit0, '1': LogicalKeyboardKey.digit1, '2': LogicalKeyboardKey.digit2,
+    '3': LogicalKeyboardKey.digit3, '4': LogicalKeyboardKey.digit4, '5': LogicalKeyboardKey.digit5,
+    '6': LogicalKeyboardKey.digit6, '7': LogicalKeyboardKey.digit7, '8': LogicalKeyboardKey.digit8,
+    '9': LogicalKeyboardKey.digit9, '.': LogicalKeyboardKey.period, ',': LogicalKeyboardKey.comma,
+  };
+  for (final ch in text.split('')) {
+    await key(tester, keys[ch]!);
+  }
+}
+
+String field(WidgetTester tester, String k) => tester.widget<TextField>(find.byKey(Key(k))).controller!.text;
+
 Future<void> scan(WidgetTester tester, ScanHub hub, String code) async {
   hub.add(Scan(code, ScanSource.device));
   await tester.pumpAndSettle();

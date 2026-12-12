@@ -4,11 +4,14 @@ import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
 
 import 'fake_server.dart';
+import 'review_helpers.dart' show typeOnKeypad;
 
 Future<(FakeServer, ScanHub)> open(WidgetTester tester, List<String> commands, String tile) async {
   final server = FakeServer()..userCommands = commands;
   final session = newSession(server);
   final scanner = ScanHub();
+  scanner.startKeyboard();
+  addTearDown(scanner.dispose);
   await session.start();
   await session.connect('http://10.0.0.5:8080', deviceToken);
   await session.login('jano', '1234');
@@ -37,10 +40,10 @@ void main() {
     final (server, hub) = await open(tester, ['issue_stock'], 'menu.issue');
     await scan(tester, hub, 'B-05-01');
     await scan(tester, hub, '8580000000001');
-    await tester.enterText(find.byKey(const Key('iss.qty')), '2');
+    await typeOnKeypad(tester, '2'); // the keypad of the reader, no tap into the field
     await tap(tester, 'iss.add');
     await scan(tester, hub, '8580000000099');                              // same place, next item
-    await tester.enterText(find.byKey(const Key('iss.qty')), '1');
+    await typeOnKeypad(tester, '1'); // the keypad of the reader, no tap into the field
     await tap(tester, 'iss.add');
     expect(find.text('2 riadky'), findsOneWidget);
 
@@ -66,7 +69,7 @@ void main() {
     await tap(tester, 'iss.reason.DAMAGED');
     await scan(tester, hub, 'A-01-02');                                    // the shelf: the server asks for the tag
     await scan(tester, hub, '8580000000001');
-    await tester.enterText(find.byKey(const Key('iss.qty')), '1');
+    await typeOnKeypad(tester, '1'); // the keypad of the reader, no tap into the field
     await tap(tester, 'iss.add');
     await tap(tester, 'iss.send');
     await tap(tester, 'ask.yes');
@@ -131,13 +134,13 @@ void main() {
     await scan(tester, hub, 'OS-42');
     await scan(tester, hub, 'A-01-02');
     await scan(tester, hub, '8580000000001');
-    await tester.enterText(find.byKey(const Key('loan.qty')), '3');
+    await typeOnKeypad(tester, '3'); // the keypad of the reader, no tap into the field
     await tap(tester, 'loan.confirm');
     expect(server.sent('lend').single['borrower_id'], 3);
     await tap(tester, 'loan.done');
 
     await scan(tester, hub, '8580000000001');
-    await tester.enterText(find.byKey(const Key('loan.return_qty')), '1');
+    await typeOnKeypad(tester, '1'); // the keypad of the reader, no tap into the field
     await scan(tester, hub, 'A-01-02');
     expect(message(tester), 'Vrátené 1 ks BRZ-100 na A-01-02');
 

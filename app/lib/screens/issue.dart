@@ -79,12 +79,19 @@ class _IssueScreenState extends State<IssueScreen> with ScanListener, WorkSteps 
     }
   }
 
+  /// Keypad: the quantity and Enter = add the line (review v16 A2).
+  @override
+  void onKey(PadKey key) {
+    if (blocked || _stage != IssueStage.qty || _item == null) return;
+    qtyKey(key, _qty, () async => _add());
+  }
+
   Future<void> _scanPlace(String code) async {
     final r = await _get('/v1/locations', {'code': code});
     final loc = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
     if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
     final tag = loc['kind'] == 'tag';
-    _qty.text = tag ? '1' : '';
+    suggestQty(_qty, tag ? '1' : '');
     setState(() {
       _place = (id: loc['location_id'] as int, code: code, warehouseId: loc['warehouse_id'] as int? ?? 1);
       // a tag names the exact piece: its item is known, only the count is left

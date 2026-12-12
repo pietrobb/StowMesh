@@ -299,7 +299,7 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
     final loc = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
     if (loc == null) return fail(t('pick.unknown_place', {'code': code}));
     final tag = loc['kind'] == 'tag';
-    if (tag) _qty.text = '1';
+    if (tag) suggestQty(_qty, '1');
     setState(() {
       _place = (id: loc['location_id'] as int, code: code);
       // a tag names the exact piece: its item is known, only the count is left
@@ -315,12 +315,18 @@ class _LendScreenState extends State<LendScreen> with ScanListener, WorkSteps {
     final r = await _get('/v1/items', {'code': code});
     final item = (r['rows'] as List).cast<Map<String, dynamic>>().firstOrNull;
     if (item == null) return fail(t('ret.unknown_item', {'code': code}));
-    _qty.text = '1';
+    suggestQty(_qty, '1');
     setState(() {
       _item = item;
       _stage = LendStage.qty;
     });
     ok();
+  }
+
+  /// Keypad: the quantity and Enter = lend (review v16 A2).
+  @override
+  void onKey(PadKey key) {
+    if (!blocked && _stage == LendStage.qty && _item != null) qtyKey(key, _qty, _confirm);
   }
 
   Future<void> _confirm() async {
@@ -477,6 +483,12 @@ class _LoanReturnScreenState extends State<LoanReturnScreen> with ScanListener, 
   void onScan(Scan scan) {
     if (blocked || _condition == 'lost') return;
     guard(() => _scanPlace(scan.code.trim().toUpperCase()));
+  }
+
+  /// Keypad: the quantity returned; Enter confirms "lost" (a return is confirmed by scanning the place).
+  @override
+  void onKey(PadKey key) {
+    if (!blocked) qtyKey(key, _qty, _condition == 'lost' ? _lose : () async {});
   }
 
   Future<void> _chooseLost() async {

@@ -273,6 +273,12 @@ class _ReturnOrderScreenState extends State<ReturnOrderScreen> with ScanListener
     ok();
   }
 
+  /// Keypad: the returned quantity and Enter = confirm (review v16 A2).
+  @override
+  void onKey(PadKey key) {
+    if (!blocked && _stage == RetStage.details && _item != null) qtyKey(key, _qty, _confirm);
+  }
+
   Future<void> _scanPlace(String code) async {
     final r = await _get('/v1/locations', {'code': code});
     final loc = (r['rows'] as List).cast<Map<String, dynamic>>().where((l) => l['kind'] != 'tag').firstOrNull;

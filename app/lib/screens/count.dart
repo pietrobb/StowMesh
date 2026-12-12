@@ -234,6 +234,17 @@ class _CountPlaceScreenState extends State<CountPlaceScreen> with ScanListener, 
     }
   }
 
+  /// Keypad: the counted quantity and Enter = the main button (review v16 A2).
+  @override
+  void onKey(PadKey key) {
+    final x = _target;
+    if (blocked || _stage != CountStage.qty || x == null) return;
+    final before = _entryOf(x);
+    final again = before != null && before.entered;
+    final mode = before != null && before.needsRecount ? 'recount' : (again ? 'add' : 'set');
+    qtyKey(key, _qty, () => _enter(mode));
+  }
+
   Future<void> _scanItem(String code) async {
     final upper = code.toUpperCase();
     if (tagRe.hasMatch(upper)) {

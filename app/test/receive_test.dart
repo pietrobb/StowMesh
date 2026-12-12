@@ -6,6 +6,7 @@ import 'package:stowmesh_scanner/widgets/scan_bar.dart';
 import 'package:stowmesh_scanner/screens/receive.dart';
 
 import 'fake_server.dart';
+import 'review_helpers.dart' show typeOnKeypad;
 
 /// Logged-in receiver on the list of receipts.
 Future<(FakeServer, ScanHub)> openReceiving(WidgetTester tester) async {
@@ -13,6 +14,8 @@ Future<(FakeServer, ScanHub)> openReceiving(WidgetTester tester) async {
   final server = FakeServer()..userCommands = ['receive', 'correct_receipt', 'close_receipt', 'putaway'];
   final session = newSession(server);
   final scanner = ScanHub();
+  scanner.startKeyboard();
+  addTearDown(scanner.dispose);
   await session.start();
   await session.connect('http://10.0.0.5:8080', deviceToken);
   await session.login('jano', '1234');
@@ -53,7 +56,7 @@ void main() {
     await scan(tester, hub, '8580000000099');
     expect(find.byKey(const Key('recv.sku')), findsOneWidget);
     expect(tester.widget<TextField>(find.byKey(const Key('recv.qty'))).controller!.text, '');   // count, not copy
-    await tester.enterText(find.byKey(const Key('recv.qty')), '6');
+    await typeOnKeypad(tester, '6'); // the keypad of the reader, no tap into the field
     await scan(tester, hub, 'TG0000000077');
     expect(find.text('Do novej nálepky TG0000000077'), findsOneWidget);
     await tap(tester, 'recv.confirm');
@@ -71,7 +74,7 @@ void main() {
     expect(find.byKey(const Key('recv.undo')), findsNothing);
 
     await scan(tester, hub, '8580000000001');
-    await tester.enterText(find.byKey(const Key('recv.qty')), '10');
+    await typeOnKeypad(tester, '10'); // the keypad of the reader, no tap into the field
     await tap(tester, 'recv.best_before');                                  // expiry date from the package
     await tester.tap(find.text('15').last);
     await tester.tap(find.text('OK'));

@@ -5,12 +5,15 @@ import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/widgets/scan_bar.dart';
 
 import 'fake_server.dart';
+import 'review_helpers.dart' show typeOnKeypad;
 
 /// Logged-in app on the put away screen.
 Future<(FakeServer, ScanHub)> openPutaway(WidgetTester tester) async {
   final server = FakeServer();
   final session = newSession(server);
   final scanner = ScanHub();
+  scanner.startKeyboard();
+  addTearDown(scanner.dispose);
   await session.start();
   await session.connect('http://10.0.0.5:8080', deviceToken);
   await session.login('jano', '1234');
@@ -47,7 +50,7 @@ void main() {
     expect(message(tester), 'Nová nálepka TG0000000099: najprv naskenuj miesto, potom nálepku');
     await scan(tester, hub, 'a-01-02');
     expect(tester.widget<TextField>(find.byKey(const Key('put.qty'))).controller!.text, '10');
-    await tester.enterText(find.byKey(const Key('put.qty')), '4');
+    await typeOnKeypad(tester, '4'); // the keypad of the reader, no tap into the field
     await scan(tester, hub, 'TG0000000099');
     expect(find.text('Do novej nálepky TG0000000099'), findsOneWidget);
     expect(find.byKey(const Key('put.whole_tag')), findsNothing);          // item was not picked up by its tag

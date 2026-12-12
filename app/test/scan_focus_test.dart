@@ -55,7 +55,6 @@ void main() {
     final step = server.sent('putaway').single;
     expect(step, containsPair('qty', '4'));
     expect(step, containsPair('tag_code', 'TG0000000099'));
-    hub.dispose();
   });
 
   testWidgets('pick: a keyboard scan in the quantity step is not typed into the quantity', (tester) async {

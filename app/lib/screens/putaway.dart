@@ -129,7 +129,7 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     _row = row;
     _sourceTag = tag;
     _manual = manual;
-    _qty.text = row.qty;
+    suggestQty(_qty, row.qty);
     _stage = PutStage.target;
   }
 
@@ -212,6 +212,12 @@ class _PutawayScreenState extends State<PutawayScreen> with ScanListener, WorkSt
     _manual = _manual || manual;
     _stage = PutStage.qty;
     ok();
+  }
+
+  /// Keypad: a smaller quantity and Enter = confirm (review v16 A2).
+  @override
+  void onKey(PadKey key) {
+    if (!blocked && _stage == PutStage.qty && _row != null) qtyKey(key, _qty, _confirm);
   }
 
   Future<Set<int>> _itemIds(String code) async {

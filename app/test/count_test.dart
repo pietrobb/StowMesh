@@ -5,12 +5,15 @@ import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/widgets/scan_bar.dart';
 
 import 'fake_server.dart';
+import 'review_helpers.dart' show typeOnKeypad;
 
 /// Logged-in app on the counting list.
 Future<(FakeServer, ScanHub)> openCounting(WidgetTester tester) async {
   final server = FakeServer()..userCommands = ['count_scan', 'finish_location'];   // counter
   final session = newSession(server);
   final scanner = ScanHub();
+  scanner.startKeyboard();
+  addTearDown(scanner.dispose);
   await session.start();
   await session.connect('http://10.0.0.5:8080', deviceToken);
   await session.login('jano', '1234');
@@ -52,7 +55,7 @@ void main() {
 
     await scan(tester, hub, '8580000000001');
     expect(qtyField(tester), '');                                           // blind: nothing prefilled
-    await tester.enterText(find.byKey(const Key('count.qty')), '5');
+    await typeOnKeypad(tester, '5'); // the keypad of the reader, no tap into the field
     await tap(tester, 'count.confirm');
     final first = server.sent('count_scan').single;
     expect(first, containsPair('item_id', 40));
@@ -65,14 +68,14 @@ void main() {
 
     await scan(tester, hub, '8580000000001');                               // second box of the same item
     expect(find.text('Doteraz zadané: 5 ks'), findsOneWidget);
-    await tester.enterText(find.byKey(const Key('count.qty')), '3');
+    await typeOnKeypad(tester, '3'); // the keypad of the reader, no tap into the field
     await tap(tester, 'count.add');
     final add = server.sent('count_scan').last;
     expect((add['mode'], add['qty'], add['from_qty']), ('add', '3', '5'));
     expect(message(tester), 'BRZ-100: 8 ks');
 
     await tap(tester, 'count.todo.TG0000000026');                           // the tag is not there: 0
-    await tester.enterText(find.byKey(const Key('count.qty')), '0');
+    await typeOnKeypad(tester, '0'); // the keypad of the reader, no tap into the field
     await tap(tester, 'count.confirm');
     final zero = server.sent('count_scan').last;
     expect((zero['tag_code'], zero['qty'], zero.containsKey('item_id')), ('TG0000000026', '0', false));
@@ -93,16 +96,16 @@ void main() {
     await scan(tester, hub, 'B-05-01');
 
     await scan(tester, hub, '8580000000001');
-    await tester.enterText(find.byKey(const Key('count.qty')), '4');
+    await typeOnKeypad(tester, '4'); // the keypad of the reader, no tap into the field
     await tap(tester, 'count.confirm');
     server.moveBetweenEntries = true;
     await scan(tester, hub, '8580000000001');
-    await tester.enterText(find.byKey(const Key('count.qty')), '1');
+    await typeOnKeypad(tester, '1'); // the keypad of the reader, no tap into the field
     await tap(tester, 'count.add');
     expect(message(tester), 'BRZ-100 sa medzitým pohol — spočítaj celý artikel znova');
 
     await tap(tester, 'count.todo.40');
-    await tester.enterText(find.byKey(const Key('count.qty')), '5');
+    await typeOnKeypad(tester, '5'); // the keypad of the reader, no tap into the field
     await tap(tester, 'count.recount_btn');
     final recount = server.sent('count_scan').last;
     expect((recount['mode'], recount['qty'], recount.containsKey('from_qty')), ('recount', '5', false));
@@ -110,7 +113,7 @@ void main() {
 
     server.entries.first['qty_counted'] = '7';                              // a colleague entered meanwhile
     await scan(tester, hub, '8580000000001');
-    await tester.enterText(find.byKey(const Key('count.qty')), '1');
+    await typeOnKeypad(tester, '1'); // the keypad of the reader, no tap into the field
     await tap(tester, 'count.add');
     expect(message(tester), 'Medzitým zadal niekto iný');
     expect(find.text('7 ks'), findsOneWidget);                              // reloaded: the new total

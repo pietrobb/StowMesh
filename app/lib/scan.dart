@@ -251,7 +251,14 @@ class KeyboardWedge {
   bool _onKeyThrough(KeyEvent e, TextEditingController field) {
     if (_held != null && _held != field) _type();
     final key = e.logicalKey;
-    if (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter || key == LogicalKeyboardKey.tab) {
+    final enter = key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter;
+    if (enter && _buf.isEmpty && onKey != null) {
+      // Enter typed in a quantity field is the screen's main button, like without the field (review v16 A2);
+      // held down it counts once
+      if (e is! KeyRepeatEvent) onKey!(PadKey.enter);
+      return true;
+    }
+    if (enter || key == LogicalKeyboardKey.tab) {
       if (_buf.isEmpty) return false;
       _flush?.cancel();
       final code = _buf.toString();

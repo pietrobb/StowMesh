@@ -48,6 +48,34 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     super.dispose();
   }
 
+  final _keypadWrote = Expando<String>(); // what the keypad last wrote into a quantity field
+
+  /// The device keypad at a quantity step, without tapping the field: digits type the quantity (the first one
+  /// replaces a suggested quantity), backspace deletes, Enter confirms. Every work screen with a quantity uses it —
+  /// the pilot of 11.12. found the reader "stuck at the quantity" on picking, review v16 (A2) on the others.
+  void qtyKey(PadKey key, TextEditingController qty, Future<void> Function() confirm) {
+    switch (key.kind) {
+      case PadKind.char when key.isDigit:
+        final typed = _keypadWrote[qty] == qty.text;
+        qty.text = (typed ? qty.text : '') + key.char!.replaceAll(',', '.');
+        _keypadWrote[qty] = qty.text;
+      case PadKind.backspace:
+        final s = qty.text;
+        qty.text = s.isEmpty ? '' : s.substring(0, s.length - 1);
+        _keypadWrote[qty] = qty.text;
+      case PadKind.enter:
+        confirm();
+      default:
+        break;
+    }
+  }
+
+  /// A suggested quantity: the next digit from the keypad replaces it.
+  void suggestQty(TextEditingController qty, String text) {
+    qty.text = text;
+    _keypadWrote[qty] = null;
+  }
+
   void fail(Object e) {
     HapticFeedback.heavyImpact();
     SystemSound.play(SystemSoundType.alert);
