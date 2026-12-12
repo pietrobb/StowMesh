@@ -176,6 +176,47 @@ void main() {
     expect(scans[1]['code'], '[40]');
   });
 
+  // pilot 12.12.2026: the picker tapped three or four times — the record must tell a touch the screen never reported
+  // (missing here) from a button that was off, a finger that slid off the tap, or a palm on the screen
+  testWidgets('every touch is recorded: off button, slid finger, a second finger, cancelled', (tester) async {
+    final log = UiLog(clock: () => tester.binding.clock.now());
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => log.wrap(child!),
+        home: Scaffold(
+          body: Column(
+            children: [
+              const FilledButton(key: Key('pick.confirm'), onPressed: null, child: Text('POTVRDIŤ')),
+              const SizedBox(height: 40),
+              FilledButton(key: const Key('ask.yes'), onPressed: () {}, child: const Text('ÁNO')),
+            ],
+          ),
+        ),
+      ),
+    );
+    log.queue.clear();
+
+    await tester.tap(find.text('POTVRDIŤ'), warnIfMissed: false);
+    final yes = tester.getCenter(find.text('ÁNO'));
+    await tester.timedDragFrom(yes, const Offset(0, 30), const Duration(milliseconds: 300));
+    final hold = await tester.startGesture(yes);
+    final palm = await tester.startGesture(yes + const Offset(0, 200));
+    await palm.up();
+    await hold.cancel();
+    await tester.pump();
+
+    final taps = [
+      for (final e in log.queue)
+        if (e['k'] == 'tap') e['d'] as Map,
+    ];
+    expect(taps, hasLength(4));
+    expect((taps[0]['key'], taps[0]['off'], taps[0]['mv']), ('pick.confirm', true, 0));
+    expect((taps[1]['key'], taps[1]['off'], taps[1]['mv']), ('ask.yes', null, 30));
+    expect(taps[1]['ms'], greaterThanOrEqualTo(250));
+    expect(taps[2]['fingers'], 2);
+    expect((taps[3]['key'], taps[3]['cancel']), ('ask.yes', true));
+  });
+
   test('keypad keys and app faults are recorded; the fault with the top of the stack', () {
     final log = UiLog();
     log.key('5');

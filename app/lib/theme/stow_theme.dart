@@ -142,6 +142,7 @@ abstract final class StowSizes {
   static const Duration successFlash = Duration(milliseconds: 1500);
   static const Duration errorFrameFlash = Duration(milliseconds: 1500);
   static const Duration stepChange = Duration(milliseconds: 200);
+  static const Duration waitShown = Duration(milliseconds: 400); // potom karta „Čakám na server…“
 }
 
 /// Typ kroku – určuje farbu a ikonu pruhu „Čo skenovať“.

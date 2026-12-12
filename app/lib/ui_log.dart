@@ -56,8 +56,7 @@ class UiLog with WidgetsBindingObserver {
   DateTime _last = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _soon, _tick;
   String? _screen;
-  Offset? _downAt;
-  DateTime? _downTime;
+  final _down = <int, (Offset, DateTime, Map<String, Object?>?, int)>{}; // finger -> where, when, what, fingers
 
   late final observer = UiRouteObserver(this);
 
@@ -315,27 +314,40 @@ class UiLog with WidgetsBindingObserver {
 
   // ---------------------------------------------------------------- taps
 
-  /// Wraps the whole app: every tap is recorded with the button (type, key, text) under the finger.
+  /// Wraps the whole app: every touch is recorded with the button (type, key, text, off) where the finger landed,
+  /// how far it slid ([mv], a tap slides less than 18), how long it was down, and other fingers on the screen at
+  /// the time. A touch the screen did not report is not here at all: so the record tells a weak touch screen
+  /// (three taps on the video, one here) from a button that was off or slid off (three taps here).
   Widget wrap(Widget child) => Listener(
     behavior: HitTestBehavior.translucent,
     onPointerDown: (e) {
-      _downAt = e.position;
-      _downTime = _clock();
+      _down[e.pointer] = (
+        e.position,
+        _clock(),
+        describeAt(e.position, e.viewId),
+        _down.length + 1,
+      );
     },
-    onPointerUp: (e) {
-      final at = _downAt, t0 = _downTime;
-      _downAt = null;
-      if (at == null || (e.position - at).distance > 24) return; // a scroll or swipe, not a tap
-      final hold = t0 == null ? 0 : _clock().difference(t0).inMilliseconds;
-      add('tap', {
-        ...?describeAt(e.position, e.viewId),
-        'x': e.position.dx.round(),
-        'y': e.position.dy.round(),
-        if (hold >= 500) 'hold': hold,
-      });
-    },
+    onPointerUp: (e) => _touch(e, false),
+    onPointerCancel: (e) => _touch(e, true),
     child: child,
   );
+
+  void _touch(PointerEvent e, bool cancelled) {
+    final down = _down.remove(e.pointer);
+    if (down == null) return;
+    final (at, t0, what, fingers) = down;
+    final moved = (e.position - at).distance;
+    add('tap', {
+      ...?what,
+      'x': at.dx.round(),
+      'y': at.dy.round(),
+      'mv': moved.round(),
+      'ms': _clock().difference(t0).inMilliseconds,
+      if (fingers > 1) 'fingers': fingers,
+      if (cancelled) 'cancel': true,
+    });
+  }
 
   static bool _named(Widget w) =>
       w is ButtonStyleButton ||
@@ -399,8 +411,18 @@ class UiLog with WidgetsBindingObserver {
       'key': ?key,
       if (text != null && text.isNotEmpty) 'label': _clip(text, 80),
       'tip': ?tip,
+      if (_off(w)) 'off': true,
     };
   }
+
+  /// A button that takes no tap now (e.g. while a step is on the way).
+  static bool _off(Widget w) => switch (w) {
+    ButtonStyleButton() => !w.enabled,
+    IconButton() => w.onPressed == null,
+    FloatingActionButton() => w.onPressed == null,
+    ListTile() => !w.enabled,
+    _ => false,
+  };
 
   /// The string key of the widget or of one of its two parents (the app keys its buttons, e.g. "ask.yes").
   static String? _key(Element el) {

@@ -6,12 +6,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/widgets/scan_bar.dart';
+import 'package:stowmesh_scanner/widgets/stow_ui.dart';
 
 import 'fake_server.dart';
 import 'pick_test.dart' show openOrder;
 
 /// Simulated careless picker: a random run of mistakes (wrong place, wrong item, unknown codes, keypad keys,
-/// "later", lost network, random answers), then a careful picker takes over. Whatever happened before, the
+/// "later", lost network, slow Wi-Fi, random answers, impatient taps / double taps / sliding taps / scans / Enter
+/// while a step is on the way), then a careful picker takes over. Whatever happened before, the
 /// careful picker must finish the document from the right places with the right quantities — the app must never
 /// get stuck, throw, or lose a refusal without a message. Failures print the seed and the actions.
 ///
@@ -122,6 +124,66 @@ class _Run {
 
   String nextSscc() => (_sscc++).toString().padLeft(18, '0');
 
+  bool get busy {
+    final f = find.byType(WorkScaffold);
+    return f.evaluate().isNotEmpty && tester.widget<WorkScaffold>(f.first).busy;
+  }
+
+  int _picksSince(int before) => server.commands.skip(before).where((c) => c['command'] == 'pick').length;
+
+  /// The impatient picker (pilot 12.12.2026, slow Wi-Fi): presses something, and while the answer is on the way
+  /// taps the button again (also twice quickly or with a sliding finger), scans the same code again or presses
+  /// Enter. Nothing done meanwhile may send a second pick, and a wait over 0.6 s must say "waiting for the server".
+  Future<void> impatient() async {
+    final before = server.commands.length;
+    final place = prompt.startsWith('Naskenuj miesto ') ? prompt.substring('Naskenuj miesto '.length) : null;
+    final code = place ?? _barcode[sku] ?? '8580000000001';
+    final latency = server.latency;
+    if (latency == Duration.zero) server.latency = Duration(milliseconds: const [800, 2000, 4000][rnd.nextInt(3)]);
+    log.add('impatient (latency ${server.latency.inMilliseconds} ms)');
+    Future<void> press(int what) async {
+      final confirm = find.byKey(const Key('pick.confirm'));
+      switch (what) {
+        case 0 when confirm.evaluate().isNotEmpty:
+          log.add('  tap pick.confirm');
+          await tester.tap(confirm, warnIfMissed: false);
+        case 1 when confirm.evaluate().isNotEmpty:
+          log.add('  slid tap pick.confirm');
+          await tester.timedDragFrom(tester.getCenter(confirm), Offset(0, 6.0 + rnd.nextInt(10)),
+              const Duration(milliseconds: 120));
+        case 2 when confirm.evaluate().isNotEmpty:
+          log.add('  double tap pick.confirm');
+          await tester.tap(confirm, warnIfMissed: false);
+          await tester.pump(const Duration(milliseconds: 60));
+          if (confirm.evaluate().isNotEmpty) await tester.tap(confirm, warnIfMissed: false);
+        case 3:
+          log.add('  scan $code');
+          hub.add(Scan(code, ScanSource.device));
+        default:
+          log.add('  key Enter');
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      }
+    }
+
+    await press(rnd.nextInt(5));
+    await tester.pump(); // the press arrives
+    await tester.pump(); // the screen is busy from here
+    await tester.pump(const Duration(milliseconds: 600)); // the person only waits
+    if (busy && !has('work.wait')) violation = 'busy for 0.6 s without "waiting for the server"';
+    for (var i = 2 + rnd.nextInt(4); i > 0; i--) {
+      final wasBusy = busy;
+      await press(rnd.nextInt(5));
+      await tester.pump();
+      await tester.pump();
+      if (wasBusy && busy && !has('work.wait')) violation = 'pressed while busy, no sign of waiting';
+      await tester.pump(Duration(milliseconds: 100 + rnd.nextInt(400)));
+    }
+    await settle();
+    server.latency = latency;
+    final picks = _picksSince(before);
+    if (picks > 1) violation = 'impatient presses sent $picks picks';
+  }
+
   /// One random mistake (or a correct move — careless people also do things right).
   Future<void> mistake() async {
     final place = prompt.startsWith('Naskenuj miesto ') ? prompt.substring('Naskenuj miesto '.length) : 'A-01-02';
@@ -154,6 +216,12 @@ class _Run {
         log.add('network drop');
         server.loseNextAnswer = true;
       },
+      () async {
+        server.latency = Duration(milliseconds: const [0, 0, 800, 2000, 4000][rnd.nextInt(5)]);
+        log.add('wifi latency ${server.latency.inMilliseconds} ms');
+      },
+      impatient,
+      impatient,
     ];
     await moves[rnd.nextInt(moves.length)]();
   }
@@ -219,6 +287,7 @@ void main() {
       expect(tester.takeException(), isNull, reason: run.report);
       expect(server.sent('pick_short'), isEmpty, reason: 'goods on the shelf reported missing\n${run.report}');
       expect(server.pickedQty, {7: 2, 8: 1}, reason: 'picked quantities\n${run.report}');
+      await tester.pump(const Duration(seconds: 20)); // a slow answer still on the way (list of documents)
     });
   }
 }

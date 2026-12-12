@@ -54,7 +54,14 @@ def detail(kind, d):
         err = f" {d['err']}" if d.get("err") else ""
         return f"{d.get('m', '')} {d.get('p', '')} → {d.get('st', '?')}{err} {d.get('ms', '?')} ms"
     if kind == "tap":
-        return f"{d.get('w', '?')} „{d.get('label', '')}“"
+        # od 0.1.0+5: posun prsta (ťuk < 18), trvanie, vypnuté tlačidlo, ďalší prst, zrušený dotyk
+        extra = [f"posun {d['mv']}" if "mv" in d else None, f"{d['ms']} ms" if "ms" in d else None,
+                 "VYPNUTÉ" if d.get("off") else None, f"prstov {d['fingers']}" if d.get("fingers") else None,
+                 "ZRUŠENÝ" if d.get("cancel") else None]
+        extra = ", ".join(x for x in extra if x)
+        return f"{d.get('w', '?')} „{d.get('label', '')}“" + (f" [{extra}]" if extra else "")
+    if kind == "msg" and d.get("level") == "busy_input":
+        return f"POČAS ČAKANIA {d.get('what')} {d.get('code') or ''} ({'čaká na server' if d.get('busy') else 'čaká na Skúsiť znova'})"
     if kind == "screen":
         return f"{d.get('how', '')} {d.get('from') or ''} → {d.get('to') or ''}".strip()
     if kind == "error":

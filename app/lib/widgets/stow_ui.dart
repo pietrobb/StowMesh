@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -5,6 +7,7 @@ import '../app_scope.dart';
 import '../screens/camera_scan.dart';
 import '../theme/stow_theme.dart';
 import 'scan_bar.dart';
+import 'work_steps.dart';
 
 /// Frame of every work screen: header (process, document, progress), optional strip, messages, what to scan,
 /// the content, and at the bottom the side actions above the one main action.
@@ -47,17 +50,108 @@ class WorkScaffold extends StatefulWidget {
 
 class _WorkScaffoldState extends State<WorkScaffold> with SingleTickerProviderStateMixin {
   late final _frame = AnimationController(vsync: this, duration: StowSizes.errorFrameFlash);
+  WorkSteps? _steps;
+
+  // waiting for the server: after [StowSizes.waitShown] (or at once when the person does something meanwhile)
+  // a card in the middle says so, with the seconds; a quick answer does not flash it
+  int _secs = 0;
+  Timer? _waitTimer, _tick;
+  bool _waitShown = false;
+  String? _hint;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.busy) _busyChanged();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_steps == null) {
+      _steps = context.findAncestorStateOfType<WorkSteps>();
+      _steps?.busyInputs.addListener(_onBusyInput);
+    }
+  }
 
   @override
   void didUpdateWidget(WorkScaffold old) {
     super.didUpdateWidget(old);
     if (widget.error != null && widget.error != old.error) _frame.forward(from: 0);
+    if (widget.busy != old.busy) _busyChanged();
+  }
+
+  void _busyChanged() {
+    _waitTimer?.cancel();
+    _tick?.cancel();
+    _tick = null;
+    _waitShown = false;
+    _hint = null;
+    _secs = 0;
+    if (!widget.busy) return;
+    _waitTimer = Timer(StowSizes.waitShown, _showWait);
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      _secs++;
+      if (mounted && _waitShown) setState(() {});
+    });
+  }
+
+  void _showWait() {
+    if (mounted && widget.busy) setState(() => _waitShown = true);
+  }
+
+  void _onBusyInput() {
+    if (!mounted) return;
+    if (!widget.busy) {
+      _frame.forward(from: 0); // waits for "Retry": the red frame points at the message
+      return;
+    }
+    _hint = _steps?.lastBusyInput == 'scan' ? 'wait.scan_again' : 'wait.no_repeat';
+    _showWait();
   }
 
   @override
   void dispose() {
+    _steps?.busyInputs.removeListener(_onBusyInput);
+    _waitTimer?.cancel();
+    _tick?.cancel();
     _frame.dispose();
     super.dispose();
+  }
+
+  Widget _waitCard(BuildContext context) {
+    final t = App.of(context).t;
+    final cs = Theme.of(context).colorScheme;
+    final small = isCompact(context);
+    final secs = _secs;
+    final fg = cs.onInverseSurface;
+    return Center(
+      child: IgnorePointer(
+        child: Container(
+          key: const Key('work.wait'),
+          margin: const EdgeInsets.symmetric(horizontal: 20),
+          padding: EdgeInsets.all(small ? 14 : 20),
+          constraints: const BoxConstraints(maxWidth: 420),
+          decoration: BoxDecoration(color: cs.inverseSurface, borderRadius: BorderRadius.circular(16)),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox.square(dimension: small ? 26 : 34, child: CircularProgressIndicator(color: fg, strokeWidth: 4)),
+              SizedBox(width: small ? 12 : 16),
+              Flexible(
+                child: Text('${t('wait.server')}${secs >= 2 ? '  $secs s' : ''}',
+                    style: TextStyle(color: fg, fontSize: small ? 19 : 24, fontWeight: FontWeight.w800)),
+              ),
+            ]),
+            if (_hint != null) ...[
+              SizedBox(height: small ? 8 : 12),
+              Text(t(_hint!),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: fg, fontSize: small ? 16 : 19, fontWeight: FontWeight.w600)),
+            ],
+          ]),
+        ),
+      ),
+    );
   }
 
   @override
@@ -105,7 +199,14 @@ class _WorkScaffoldState extends State<WorkScaffold> with SingleTickerProviderSt
           want: w.scanBar is ScanBar ? w.scanBar as ScanBar : null),
     );
     return Stack(children: [
-      scaffold,
+      Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) {
+          if (w.busy) _steps?.busyInput('tap'); // the button is off now: say why instead of nothing
+        },
+        child: scaffold,
+      ),
+      if (w.busy && _waitShown) Positioned.fill(child: _waitCard(context)),
       Positioned.fill(
         child: IgnorePointer(
           child: FadeTransition(

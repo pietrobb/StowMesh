@@ -151,6 +151,17 @@ def test_timeline_shows_app_fault_with_stack():
     assert ui_timeline.detail("error", {"text": "Iný artikel"}) == "Iný artikel"
 
 
+def test_timeline_shows_touch_details_and_input_while_waiting():
+    """Pilot 12.12.2026: ťuknutie, ktoré nezabralo — vypnuté tlačidlo, posunutý prst, druhý prst, čakanie na server."""
+    from tools import ui_timeline
+    tap = ui_timeline.detail("tap", {"w": "FilledButton", "label": "POTVRDIŤ", "mv": 3, "ms": 120, "off": True,
+                                     "fingers": 2})
+    assert tap == "FilledButton „POTVRDIŤ“ [posun 3, 120 ms, VYPNUTÉ, prstov 2]"
+    assert ui_timeline.detail("tap", {"w": "key", "label": "5"}) == "key „5“"
+    assert ui_timeline.detail("msg", {"level": "busy_input", "what": "scan", "code": "A-01", "busy": True}) == \
+        "POČAS ČAKANIA scan A-01 (čaká na server)"
+
+
 def test_large_batch(ui):
     r = ui.send(ui.rf1, [_ev("ee000001", n, code=f"C{n}") for n in range(500)])
     assert r.json()["accepted"] == 500

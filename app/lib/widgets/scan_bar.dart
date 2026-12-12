@@ -7,6 +7,7 @@ import '../scan.dart';
 import '../screens/camera_scan.dart';
 import '../strings.dart';
 import '../theme/stow_theme.dart';
+import 'work_steps.dart';
 
 export '../theme/stow_theme.dart' show ScanKind;
 
@@ -139,11 +140,17 @@ mixin ScanListener<W extends StatefulWidget> on State<W> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final hub = App.of(context).scanner;
+    // a work screen that waits for the server takes nothing, but says so (WorkSteps.busyInput)
+    final Object self = this;
     _scans ??= hub.scans.listen((s) {
-      if (_onTop) onScan(s);
+      if (!_onTop) return;
+      if (self is WorkSteps && self.blocked) return self.busyInput('scan', s.code);
+      onScan(s);
     });
     _keys ??= hub.keys.listen((k) {
-      if (_onTop) onKey(k);
+      if (!_onTop) return;
+      if (self is WorkSteps && self.blocked) return self.busyInput('key', k.kind.name);
+      onKey(k);
     });
   }
 

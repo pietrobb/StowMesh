@@ -25,6 +25,7 @@ class FakeServer {
   bool expireFirstPick = false; // the goods at the place of the first pick are expired: replanned to B-05-01
   bool loseNextAnswer = false; // the next command is done, but its answer is lost (Wi-Fi)
   int? proxyNextAnswer; // the next command is done, but the proxy answers with this status (502/504)
+  Duration latency = Duration.zero; // slow Wi-Fi: every answer comes this late (set after the login)
   Map<String, Object?>? askAfterPick = {'question': 'empty', 'location_id': 101, 'item_id': 40};
   int picks = 0;
 
@@ -304,6 +305,7 @@ class FakeServer {
 
   Future<http.Response> handle(http.Request r) async {
     calls.add('${r.method} ${r.url.path}');
+    if (latency > Duration.zero) await Future<void>.delayed(latency);
     final token = (r.headers['Authorization'] ?? '').replaceFirst('Bearer ', '');
     final isDevice = token == deviceToken;
     final isSession = session != null && token == session;

@@ -24,6 +24,30 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
   /// Disabled buttons while a step is on the way or waits for "Retry".
   bool get blocked => busy || pending != null;
 
+  /// Counts what was done while the screen could not take it; [WorkScaffold] shows why at once.
+  final busyInputs = ValueNotifier<int>(0);
+  String? lastBusyInput; // 'tap', 'scan' or 'key'
+  DateTime _buzzed = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// A tap, scan or key while a step is on the way (or waits for "Retry"): it is not taken, but it must not vanish
+  /// without a sign — the person would think the reader froze and press again and again (pilot 12.12.2026).
+  void busyInput(String what, [String? code]) {
+    uiLog.add('msg', {'level': 'busy_input', 'what': what, 'code': code, 'busy': busy, 'pending': pending != null});
+    final now = DateTime.now();
+    if (now.difference(_buzzed) > const Duration(milliseconds: 600)) {
+      _buzzed = now;
+      HapticFeedback.mediumImpact();
+    }
+    lastBusyInput = what;
+    busyInputs.value++;
+  }
+
+  @override
+  void dispose() {
+    busyInputs.dispose();
+    super.dispose();
+  }
+
   void fail(Object e) {
     HapticFeedback.heavyImpact();
     SystemSound.play(SystemSoundType.alert);
