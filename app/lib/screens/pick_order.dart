@@ -12,8 +12,6 @@ import 'pick_list.dart';
 
 enum PickStage { parcel, place, item, qty, done }
 
-final _ssccRe = RegExp(r'^[0-9]{18}$');
-
 /// The server refused the place of a pick (goods not there, quarantine, tag needed…): scan the place again.
 const _placeRefused = {
   'insufficient_stock', 'not_pickable', 'unknown_tag', 'wrong_item', 'empty_tag', 'tag_required', 'wrong_location',
@@ -155,9 +153,10 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     }
   }
 
-  Future<void> _scanParcel(String code) async {
-    if (!_ssccRe.hasMatch(code)) {
-      fail(t('pick.not_sscc', {'code': code}));
+  Future<void> _scanParcel(String label) async {
+    final code = ssccOf(label);
+    if (code == null) {
+      fail(t('pick.not_sscc', {'code': label}));
       return;
     }
     await guard(() async {
@@ -407,9 +406,13 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
   }
 
   /// Closes the current parcel: at the end of the document back to the list, otherwise the next parcel.
-  Future<void> _closeParcel() async {
+  /// In the middle of the document it asks first: on a reader the button sits beside "+" and a glove closed the
+  /// open parcel by mistake (review v16 A4).
+  Future<void> _closeParcel({bool ask = false}) async {
     final id = _parcelId;
     if (id == null) return;
+    if (ask && await askYesNo(t('pick.close_parcel_q', {'sscc': _sscc ?? ''}), icon: Icons.inventory) != true) return;
+    if (!mounted) return;
     await guard(() async {
       final r = await run(WorkStep('close_parcel', {'parcel_id': id}));
       if (r == null || !mounted) return;
@@ -543,6 +546,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     return InfoStrip(
       icon: Icons.inventory_2,
       iconColor: c.package,
+      actionGap: small ? 24 : 16, // a glove beside "+" must not land on "close"
       actions: [
         if (small) // a reader's narrow screen: "+" alone, the end of the label code
           IconButton.outlined(
@@ -562,7 +566,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
         OutlinedButton.icon(
           key: const Key('pick.close_parcel_now'),
           style: stripButton,
-          onPressed: blocked ? null : _closeParcel,
+          onPressed: blocked ? null : () => _closeParcel(ask: true),
           icon: const Icon(Icons.inventory, size: 20),
           label: Text(t('pick.close_btn')),
         ),

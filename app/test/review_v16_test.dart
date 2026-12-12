@@ -1,9 +1,14 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:stowmesh_scanner/scan.dart';
 import 'package:stowmesh_scanner/screens/receive.dart';
 import 'package:stowmesh_scanner/screens/returns.dart';
+import 'package:stowmesh_scanner/session.dart';
+import 'package:stowmesh_scanner/ui_log.dart';
 
 import 'fake_server.dart';
 import 'review_helpers.dart';
@@ -247,5 +252,219 @@ void main() {
     final retry = tester.getRect(find.byKey(const Key('work.retry')));
     expect(retry.width >= 44 && retry.height >= 44, isTrue, reason: 'Retry $retry is smaller than a finger');
     expect(retry.bottom <= 533 - zebraNav, isTrue, reason: 'Retry $retry below the screen');
+  });
+
+  // R5 — the small gaps A3–A10
+  group('R5', () {
+    Iterable<Map> busyInput() => [
+          for (final e in uiLog.queue)
+            if (e['k'] == 'msg' && (e['d'] as Map)['level'] == 'busy_input') e['d'] as Map,
+        ];
+
+    Future<void> toQty(WidgetTester tester, ScanHub hub) async {
+      await scan(tester, hub, '000000000000000123');
+      await scan(tester, hub, 'A-01-02');
+      await scan(tester, hub, '8580000000001');
+    }
+
+    // A3
+    testWidgets('R1 scan while the question "last piece?" is open is not lost without a sign', (tester) async {
+      final (server, hub, _, _) = await openPick(tester, twoRows());
+      await toQty(tester, hub);
+      await key(tester, LogicalKeyboardKey.enter); // pick 2 -> question
+      expect(find.byKey(const Key('ask.yes')), findsOneWidget);
+      uiLog.queue.clear();
+      await scan(tester, hub, 'B-05-01'); // the picker already walked on and scans the next place
+      expect(busyInput(), isNotEmpty, reason: 'the scan vanished: no buzz, no record');
+      expect(find.byKey(const Key('ask.answer_first')), findsOneWidget, reason: 'the panel does not say why');
+      expect(find.byKey(const Key('ask.yes')), findsOneWidget);
+      await key(tester, LogicalKeyboardKey.enter); // the answer still works
+      expect(server.sent('answer_check'), hasLength(1));
+      uiLog.queue.clear();
+    });
+
+    // A7
+    testWidgets('R5 Back while the question after the pick is open: the question stays', (tester) async {
+      final (server, hub, _, _) = await openPick(tester, twoRows());
+      await toQty(tester, hub);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(find.byKey(const Key('ask.yes')), findsOneWidget);
+      await tester.binding.handlePopRoute(); // the system Back key, as Android sends it
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ask.yes')), findsOneWidget, reason: 'the question vanished without an answer');
+      expect(find.byKey(const Key('ask.answer_first')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('ask.no')));
+      await tester.pumpAndSettle();
+      expect(server.sent('answer_check').single['ok'], false);
+    });
+
+    // A4
+    testWidgets('P3 Zebra: "+" and "close parcel" are far apart and closing asks first', (tester) async {
+      final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null, zebra: true);
+      await scan(tester, hub, '000000000000000123');
+      final plus = tester.getRect(find.byKey(const Key('pick.new_parcel')));
+      final close = tester.getRect(find.byKey(const Key('pick.close_parcel_now')));
+      expect(close.left - plus.right, greaterThanOrEqualTo(16), reason: '+ $plus, close $close');
+      await tester.tapAt(plus.centerRight + const Offset(10, 0)); // a glove beside the aim
+      await tester.pumpAndSettle();
+      expect(server.sent('close_parcel'), isEmpty);
+      await tester.tap(find.byKey(const Key('pick.close_parcel_now')));
+      await tester.pumpAndSettle();
+      expect(server.sent('close_parcel'), isEmpty, reason: 'closed without a question');
+      await tester.tap(find.byKey(const Key('ask.no')));
+      await tester.pumpAndSettle();
+      expect(server.sent('close_parcel'), isEmpty);
+      await tester.tap(find.byKey(const Key('pick.close_parcel_now')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ask.yes')));
+      await tester.pumpAndSettle();
+      expect(server.sent('close_parcel'), hasLength(1));
+      expect(prompt(tester), 'Naskenuj štítok balíka');
+    });
+
+    // A5
+    testWidgets('R8 digit then Enter within 50 ms is a quantity and a confirm, not a scan of "1"', (tester) async {
+      final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+      await toQty(tester, hub);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pumpAndSettle();
+      expect(server.sent('pick').map((c) => c['qty']), ['1'], reason: 'message "${message(tester)}"');
+    });
+
+    testWidgets('R9 keyboard scanner with a 100 ms hiccup inside the code does not type into the quantity',
+        (tester) async {
+      final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+      await toQty(tester, hub);
+      final codes = <String>[];
+      final sub = hub.scans.listen((s) => codes.add(s.code));
+      addTearDown(sub.cancel);
+      const keys = {'8': LogicalKeyboardKey.digit8, '5': LogicalKeyboardKey.digit5, '0': LogicalKeyboardKey.digit0,
+                    '1': LogicalKeyboardKey.digit1};
+      for (final (i, ch) in '8580000000001'.split('').indexed) {
+        await tester.sendKeyEvent(keys[ch]!);
+        await tester.pump(Duration(milliseconds: i == 6 ? 100 : 5));
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pumpAndSettle();
+      expect(codes, ['8580000000001']);
+      expect(field(tester, 'pick.qty'), isNot(contains('858')), reason: 'the quantity became part of the EAN');
+    });
+
+    testWidgets('a keyboard scanner without Enter at the end still gives a scan, not typed digits', (tester) async {
+      final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+      await scan(tester, hub, '000000000000000123');
+      await scan(tester, hub, 'A-01-02');
+      for (final ch in '8580000000001'.split('')) {
+        await tester.sendKeyEvent(ch == '8' ? LogicalKeyboardKey.digit8 : ch == '5' ? LogicalKeyboardKey.digit5
+            : ch == '1' ? LogicalKeyboardKey.digit1 : LogicalKeyboardKey.digit0);
+        await tester.pump(const Duration(milliseconds: 5));
+      }
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(prompt(tester), 'Skontroluj počet a potvrď');
+    });
+
+    // A6
+    testWidgets('R3 session ended on the server while a step waits for Retry: told, the step kept', (tester) async {
+      final (server, hub, session, _) = await openPick(tester, twoRows()..askAfterPick = null);
+      await toQty(tester, hub);
+      server.loseNextAnswer = true;
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(find.byKey(const Key('work.retry')), findsOneWidget);
+      final step = server.sent('pick').single['step_id'];
+      server.session = null; // the admin ended the session / the same login on another reader
+      await tester.tap(find.byKey(const Key('work.retry')));
+      await tester.pumpAndSettle();
+      expect(session.stage, Stage.loggedOut);
+      // the login screen speaks the language of the device (English in the tests), not of the person
+      expect(tester.widget<Text>(find.byKey(const Key('login.why'))).data,
+          'The server logged you out. The last step may not have gone through — when you log in, it is sent again.');
+      await session.login('jano', '1234');
+      await tester.pumpAndSettle();
+      expect(server.sent('pick').last['step_id'], step, reason: 'the same step id, never a new step');
+      expect(server.picks, 1);
+      expect(tester.widget<Text>(find.byKey(const Key('home.notice'))).data,
+          'Posledný krok pred odhlásením je zapísaný');
+    });
+
+    testWidgets('R4 back from the pocket after the idle limit while a step waits for Retry', (tester) async {
+      final (server, hub, session, clock) = await openPick(tester, twoRows()..askAfterPick = null);
+      await toQty(tester, hub);
+      server.loseNextRequest = true; // this time the step never reached the server
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(find.byKey(const Key('work.retry')), findsOneWidget);
+      for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+      }
+      clock.now = clock.now.add(const Duration(minutes: 31));
+      for (final s in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+      }
+      await tester.pumpAndSettle();
+      expect(session.stage, Stage.loggedOut);
+      expect(tester.widget<Text>(find.byKey(const Key('login.why'))).data,
+          'Logged out after a long idle time. The last step may not have gone through — when you log in, it is sent again.');
+      await session.login('jano', '1234');
+      await tester.pumpAndSettle();
+      expect(server.picks, 1, reason: 'the step was sent after the login');
+      expect(server.sent('pick').map((c) => c['step_id']).toSet(), hasLength(1));
+    });
+
+    testWidgets('A6 another person logs in: the step is not sent under their name', (tester) async {
+      final (server, hub, session, _) = await openPick(tester, twoRows()..askAfterPick = null);
+      await toQty(tester, hub);
+      server.loseNextRequest = true;
+      await key(tester, LogicalKeyboardKey.enter);
+      server.session = null;
+      await tester.tap(find.byKey(const Key('work.retry')));
+      await tester.pumpAndSettle();
+      await session.login('fero', '1234'); // another person on the same reader
+      await tester.pumpAndSettle();
+      expect(server.picks, 0);
+      expect(tester.widget<Text>(find.byKey(const Key('home.notice'))).data,
+          'Posledný krok predchádzajúceho človeka nemusel prejsť — nech ho skontroluje');
+    });
+
+    // A8
+    testWidgets('P4 the reader is locked upright: a turned reader does not break the quantity step', (tester) async {
+      final calls = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (c) async {
+        calls.add(c);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await openPick(tester, twoRows()..askAfterPick = null, zebra: true);
+      expect(
+          calls.where((c) => c.method == 'SystemChrome.setPreferredOrientations').map((c) => c.arguments).toList(),
+          [['DeviceOrientation.portraitUp']]);
+      final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+      expect(manifest, contains('android:screenOrientation="portrait"'));
+    });
+
+    // A9
+    testWidgets('R7 HTTP 500 with an HTML page during a pick: words and Retry with the same step', (tester) async {
+      final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+      await toQty(tester, hub);
+      server.proxyNextAnswer = 500; // the step is written, the answer is an error page
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(message(tester), isNot(contains('HTTP')), reason: 'message: "${message(tester)}"');
+      expect(find.byKey(const Key('work.retry')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('work.retry')));
+      await tester.pumpAndSettle();
+      expect(server.picks, 1);
+      expect(server.sent('pick').map((c) => c['step_id']).toSet(), hasLength(1));
+    });
+
+    // A10
+    testWidgets('R10 parcel label GS1-128 "]C100…" (AI 00 + SSCC) is taken as the SSCC', (tester) async {
+      final (server, hub, _, _) = await openPick(tester, twoRows()..askAfterPick = null);
+      await scan(tester, hub, ']C100000000000000000123');
+      expect(prompt(tester), startsWith('Naskenuj miesto'), reason: 'message "${message(tester)}"');
+      expect(server.sent('open_parcel').single['sscc'], '000000000000000123');
+    });
   });
 }

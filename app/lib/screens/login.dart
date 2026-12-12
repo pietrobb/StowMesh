@@ -142,6 +142,29 @@ class _LoginScreenState extends State<LoginScreen> with ScanListener {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (app.session.loggedOutWhy != null && _error == null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 14),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: c.warnContainer,
+                      borderRadius: BorderRadius.circular(StowSizes.radiusButton),
+                    ),
+                    child: Row(children: [
+                      Icon(Icons.info, size: 32, color: c.onWarnContainer),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          [
+                            t('login.why.${app.session.loggedOutWhy}'),
+                            if (app.session.unsent != null) t('login.why.unsent'),
+                          ].join(' '),
+                          key: const Key('login.why'),
+                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: c.onWarnContainer),
+                        ),
+                      ),
+                    ]),
+                  ),
                 if (_error != null)
                   Container(
                     margin: const EdgeInsets.only(bottom: 14),

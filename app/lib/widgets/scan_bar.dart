@@ -1,12 +1,14 @@
 ﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_scope.dart';
 import '../scan.dart';
 import '../screens/camera_scan.dart';
 import '../strings.dart';
 import '../theme/stow_theme.dart';
+import '../ui_log.dart';
 import 'work_steps.dart';
 
 export '../theme/stow_theme.dart' show ScanKind;
@@ -162,7 +164,9 @@ mixin ScanListener<W extends StatefulWidget> on State<W> {
   }
 }
 
-/// Inside a question panel: Enter answers yes, ESC no (the keypad of the device).
+/// Inside a question panel: Enter answers yes, ESC no (the keypad of the device). The question needs an answer:
+/// the system Back does not close it, and a scan while it is open is not taken but said so, with a buzz — the
+/// picker who already walked on to the next place must notice the question (review v16 A3, A7).
 class PadAnswer extends StatefulWidget {
   const PadAnswer({super.key, required this.child});
 
@@ -174,25 +178,64 @@ class PadAnswer extends StatefulWidget {
 
 class _PadAnswerState extends State<PadAnswer> {
   StreamSubscription<PadKey>? _keys;
+  StreamSubscription<Scan>? _scans;
+  String? _refused; // why the last input was not taken: 'scan' or 'back'
+
+  bool get _onTop => mounted && (ModalRoute.of(context)?.isCurrent ?? true);
+
+  void _refuse(String what, [String? code]) {
+    uiLog.add('msg', {'level': 'busy_input', 'what': what, 'code': code, 'question': true});
+    HapticFeedback.heavyImpact();
+    SystemSound.play(SystemSoundType.alert);
+    setState(() => _refused = what);
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _keys ??= App.of(context).scanner.keys.listen((k) {
-      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    final hub = App.of(context).scanner;
+    _keys ??= hub.keys.listen((k) {
+      if (!mounted || !_onTop) return;
       if (k.kind == PadKind.enter) Navigator.pop(context, true);
       if (k.kind == PadKind.escape) Navigator.pop(context, false);
+    });
+    _scans ??= hub.scans.listen((s) {
+      if (_onTop) _refuse('scan', s.code);
     });
   }
 
   @override
   void dispose() {
     _keys?.cancel();
+    _scans?.cancel();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) {
+    final t = App.of(context).t;
+    final c = context.stowColors;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _refuse('back');
+      },
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (_refused != null)
+          Material(
+            color: c.errorBlock,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Text(t(_refused == 'scan' ? 'ask.answer_first_scan' : 'ask.answer_first'),
+                  key: const Key('ask.answer_first'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white)),
+            ),
+          ),
+        Flexible(child: widget.child),
+      ]),
+    );
+  }
 }
 
 /// Dialog for typing a code or a number by hand.

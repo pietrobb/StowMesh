@@ -329,12 +329,14 @@ class HeaderProgress extends StatelessWidget {
 
 /// White strip under the header (current parcel, receiving place, places of returns).
 class InfoStrip extends StatelessWidget {
-  const InfoStrip({super.key, required this.child, this.icon, this.iconColor, this.actions = const []});
+  const InfoStrip(
+      {super.key, required this.child, this.icon, this.iconColor, this.actions = const [], this.actionGap = 8});
 
   final Widget child;
   final IconData? icon;
   final Color? iconColor;
   final List<Widget> actions;
+  final double actionGap; // between the child and each action
 
   @override
   Widget build(BuildContext context) {
@@ -349,7 +351,7 @@ class InfoStrip extends StatelessWidget {
         child: Row(children: [
           if (icon != null) ...[Icon(icon, size: 26, color: iconColor ?? cs.onSurfaceVariant), const SizedBox(width: 10)],
           Expanded(child: child),
-          for (final a in actions) ...[const SizedBox(width: 8), a],
+          for (final a in actions) ...[SizedBox(width: actionGap), a],
         ]),
       ),
     );

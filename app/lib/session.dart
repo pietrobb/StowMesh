@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'api.dart';
+import 'steps.dart';
 import 'ui_log.dart';
 
 /// Key-value storage for the server address and tokens (secure storage on the device, memory in tests).
@@ -51,6 +52,16 @@ class User {
 
 enum Stage { starting, disconnected, loggedOut, loggedIn }
 
+/// A step sent without an answer (it waits for "Retry") whose person was logged out meanwhile — by the server, or
+/// after the idle limit with the reader in a pocket. It is kept and sent again with the same id when the same
+/// person logs in, so the server writes it at most once (review v16 A6).
+class UnsentStep {
+  const UnsentStep(this.step, this.userId);
+
+  final WorkStep step;
+  final int? userId;
+}
+
 /// Who is working on this device: the server, the device token and the logged-in person.
 class Session extends ChangeNotifier {
   Session(this.store,
@@ -88,6 +99,16 @@ class Session extends ChangeNotifier {
   User? user;
   Set<String> roles = {};
   Set<String> commands = {};
+
+  /// The step on the way or waiting for "Retry" (set by the work screens).
+  UnsentStep? unsent;
+
+  /// Why the person was logged out without asking: 'expired' (server) or 'idle'; the login screen says it.
+  String? loggedOutWhy;
+
+  /// What happened after the login to the step kept from before the logout: ('unsent_ok' | 'unsent_refused' |
+  /// 'unsent_unknown' | 'unsent_other', error); the home screen says it until dismissed.
+  (String, ApiException?)? notice;
 
   /// Language chosen on this device before logging in (null = the language of the device system).
   String? deviceLang;
@@ -178,11 +199,34 @@ class Session extends ChangeNotifier {
     }
     await _loadMe();
     touch();
+    loggedOutWhy = null;
+    await _sendUnsent();
     _set(Stage.loggedIn);
   }
 
-  Future<void> logout() async {
+  /// The step kept from before the logout: again with its id for the same person, never under another name.
+  Future<void> _sendUnsent() async {
+    final u = unsent;
+    unsent = null;
+    if (u == null) return;
+    if (u.userId != user?.id) {
+      notice = ('unsent_other', null);
+      return;
+    }
+    try {
+      await runStep(this, u.step);
+      notice = ('unsent_ok', null);
+    } on ApiException catch (e) {
+      notice = e.isUnanswered ? ('unsent_unknown', null) : ('unsent_refused', e);
+    }
+  }
+
+  /// Logout by the person ([why] null), or after the idle limit ('idle': an unsent step is kept).
+  Future<void> logout({String? why}) async {
     final t = _sessionToken, client = api;
+    loggedOutWhy = why;
+    if (why == null) unsent = null;
+    notice = null;
     await _dropSession();
     _set(Stage.loggedOut);
     if (t != null && client != null) await _endOnServer(client, t);
@@ -198,6 +242,8 @@ class Session extends ChangeNotifier {
 
   /// Call from screens when the server says the session is no longer valid (401).
   Future<void> sessionExpired() async {
+    loggedOutWhy = 'expired';
+    notice = null;
     await _dropSession();
     _set(Stage.loggedOut);
   }
@@ -210,7 +256,7 @@ class Session extends ChangeNotifier {
     if (stage != Stage.loggedIn || _sessionToken == null) return;
     final last = _lastActivity, limit = idleLimit;
     if (last != null && limit != null && _clock().difference(last) > limit) {
-      await logout(); // back on a shared device after a long pause: the next person must log in
+      await logout(why: 'idle'); // back on a shared device after a long pause: the next person must log in
       return;
     }
     final before = commands;

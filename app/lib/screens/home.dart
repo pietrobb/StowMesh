@@ -194,6 +194,7 @@ class _HomeScreenState extends State<HomeScreen> {
           padding: EdgeInsets.zero,
           children: [
             _header(context),
+            if (s.notice != null) _notice(context, s),
             // Two tiles per row, as tall as the longer one needs: a larger font on the device grows the tile
             // instead of cutting its text off (pilot Zebra 11.12.: "Miesto spojenia / nič nečaká").
             for (var i = 0; i < entries.length; i += 2)
@@ -212,6 +213,36 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// What happened to the step kept from before the logout (review v16 A6); stays until dismissed.
+  Widget _notice(BuildContext context, Session s) {
+    final t = App.of(context).t;
+    final c = context.stowColors;
+    final (code, e) = s.notice!;
+    final ok = code == 'unsent_ok';
+    final fg = ok ? Colors.white : c.onWarnContainer;
+    return Material(
+      color: ok ? c.doneBlock : c.warnContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 4, 10),
+        child: Row(children: [
+          Icon(ok ? Icons.check_circle : Icons.warning, size: 30, color: fg),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(t('home.$code', {'error': e == null ? '' : errorText(t, e)}),
+                key: const Key('home.notice'),
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: fg)),
+          ),
+          IconButton(
+            key: const Key('home.notice_close'),
+            color: fg,
+            icon: const Icon(Icons.close),
+            onPressed: () => setState(() => s.notice = null),
+          ),
+        ]),
       ),
     );
   }

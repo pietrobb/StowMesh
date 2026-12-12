@@ -57,13 +57,16 @@ class StowmeshApp extends StatefulWidget {
 
 class _StowmeshAppState extends State<StowmeshApp> with WidgetsBindingObserver {
   final _nav = GlobalKey<NavigatorState>();
-  late Stage _stage = widget.session.stage;
+  late Stage _stage; // set in initState: a lazy first read in _stageChanged would already see the new stage
 
   Session get session => widget.session;
 
   @override
   void initState() {
     super.initState();
+    _stage = session.stage;
+    // upright only: a reader tilted in the hand turned the quantity step sideways, where it does not fit (review v16 A8)
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     session.addListener(_stageChanged);
     WidgetsBinding.instance.addObserver(this);
   }

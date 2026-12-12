@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../api.dart';
 import '../app_scope.dart';
 import '../scan.dart';
+import '../session.dart';
 import '../steps.dart';
 import '../strings.dart';
 import '../theme/stow_theme.dart';
@@ -42,8 +43,12 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
     busyInputs.value++;
   }
 
+  Session? _session; // of the last step: the screen leaves while logged in = the person gave the step up
+
   @override
   void dispose() {
+    final s = _session;
+    if (s != null && s.stage == Stage.loggedIn && pending != null && s.unsent?.step == pending) s.unsent = null;
     busyInputs.dispose();
     super.dispose();
   }
@@ -121,15 +126,22 @@ mixin WorkSteps<W extends StatefulWidget> on State<W> {
 
   /// Sends a step and returns the answer; null when it failed (the error is shown, a step without an answer
   /// stays pending for "Retry").
+  /// A step without an answer survives a logout meanwhile ([Session.unsent], review v16 A6).
   Future<Map<String, dynamic>?> run(WorkStep step) async {
     pending = step;
+    final session = _session = App.of(context).session;
+    session.unsent = UnsentStep(step, session.user?.id);
     try {
       final r = await withSession(context, (s) => runStep(s, step));
       pending = null;
+      session.unsent = null;
       error = null; // e.g. the network error before "Retry"
       return r;
     } on ApiException catch (e) {
-      if (!e.isUnanswered) pending = null;
+      if (!e.isUnanswered) {
+        pending = null;
+        if (e.status != 401) session.unsent = null; // refused; 401 = logged out, the step waits for the login
+      }
       fail(e);
       if (mounted) await onRejected(e);
       return null;
@@ -306,6 +318,12 @@ String isoDate(DateTime d) =>
 
 /// Code of a tag (sticker on a place or a pallet): TG + 10 digits.
 final tagRe = RegExp(r'^TG[0-9]{10}$');
+
+final _ssccRe = RegExp(r'^(?:00)?([0-9]{18})$');
+
+/// SSCC of a parcel label: 18 digits, also printed as GS1-128 with the application identifier (00) in front
+/// (review v16 A10); null when the code is not a parcel label.
+String? ssccOf(String code) => _ssccRe.firstMatch(code)?.group(1);
 
 /// A line with a check mark: done or still to do.
 Widget checkLine(bool done, String text) => Builder(

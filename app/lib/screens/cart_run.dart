@@ -9,8 +9,6 @@ import '../widgets/scan_bar.dart';
 import '../widgets/stow_ui.dart';
 import '../widgets/work_steps.dart';
 
-final _ssccRe = RegExp(r'^[0-9]{18}$');
-
 /// A run that collects onto a cart (batch, or a part that is merged later): scan the cart, collect every stop
 /// (place × item, the sum for all orders of the run), then take the cart to the merge place, or sort it into the
 /// parcels of the orders at the sort place. The reservation goes with the goods; the order is picked in the parcel.
@@ -154,8 +152,9 @@ class _CartRunScreenState extends State<CartRunScreen> with ScanListener, WorkSt
 
   /// The parcel of one of the orders: an open parcel of the order (or of its shipment), or a new SSCC for an order
   /// that has no parcel yet (only when one order is left without one).
-  Future<void> _scanParcel(String code) async {
-    if (!_ssccRe.hasMatch(code)) return fail(t('pick.not_sscc', {'code': code}));
+  Future<void> _scanParcel(String label) async {
+    final code = ssccOf(label);
+    if (code == null) return fail(t('pick.not_sscc', {'code': label}));
     int parcelId;
     try {
       parcelId = (await _get('/v1/parcels/$code'))['parcel_id'] as int;

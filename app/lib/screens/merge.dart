@@ -9,8 +9,6 @@ import '../widgets/scan_bar.dart';
 import '../widgets/stow_ui.dart';
 import '../widgets/work_steps.dart';
 
-final _ssccRe = RegExp(r'^[0-9]{18}$');
-
 /// The merge place: the parts of an order were collected at the same time onto carts and left here. Scan the
 /// place, then a cart (or the order number), then the parcel: every part goes into it at once (merge_order).
 /// When the order ships together with others in a shared parcel, a new label opens the parcel of the shipment.
@@ -93,8 +91,9 @@ class _MergeScreenState extends State<MergeScreen> with ScanListener, WorkSteps 
 
   /// An open parcel of the order (or the shared parcel of its shipment), or a new label: a new parcel of the
   /// shipment when it merges into shared parcels, otherwise of the order.
-  Future<void> _scanParcel(String code) async {
-    if (!_ssccRe.hasMatch(code)) return fail(t('pick.not_sscc', {'code': code}));
+  Future<void> _scanParcel(String label) async {
+    final code = ssccOf(label);
+    if (code == null) return fail(t('pick.not_sscc', {'code': label}));
     final o = _order!;
     int parcelId;
     try {

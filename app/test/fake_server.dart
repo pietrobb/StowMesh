@@ -33,6 +33,7 @@ class FakeServer {
   Duration latency = Duration.zero; // slow Wi-Fi: every answer comes this late (set after the login)
   Map<String, Object?>? askAfterPick = {'question': 'empty', 'location_id': 101, 'item_id': 40};
   int picks = 0;
+  int userId = 5; // the logged-in person: jano (5) or fero (6)
 
   /// Where each item lies (item id -> location ids). A pick from a place without the item is refused like on the
   /// real server (insufficient_stock); null = every place is accepted.
@@ -373,9 +374,11 @@ class FakeServer {
         return isDevice
             ? _json(200, {'device_id': 1, 'user_id': null, 'roles': [], 'commands': []})
             : _json(200, {
-                'device_id': 1, 'user_id': 5, 'session_id': 9, 'roles': ['picker'],
+                'device_id': 1, 'user_id': userId, 'session_id': 9, 'roles': ['picker'],
                 'commands': userCommands,
-                'user': {'login': 'jano', 'display_name': 'Ján', 'lang': userLang},
+                'user': userId == 5
+                    ? {'login': 'jano', 'display_name': 'Ján', 'lang': userLang}
+                    : {'login': 'fero', 'display_name': 'Fero', 'lang': userLang},
                 'ui_events': ?uiEvents,
               });
       case '/v1/ui-events':
@@ -389,12 +392,13 @@ class FakeServer {
       case '/v1/auth/login':
         final b = jsonDecode(r.body) as Map<String, dynamic>;
         logins.add(b);
-        if ((b['login'] != 'jano' && b['badge'] != 'CARD-JANO') || b['pin'] != '1234') {
+        if ((b['login'] != 'jano' && b['login'] != 'fero' && b['badge'] != 'CARD-JANO') || b['pin'] != '1234') {
           return _json(401, {'error': 'bad_login', 'message': 'Nesprávne meno alebo PIN'});
         }
         session = 'sess-${calls.length}';
+        userId = b['login'] == 'fero' ? 6 : 5;
         return _json(200, {
-          'token': session, 'session_id': 9, 'roles': ['picker'], 'user': {'id': 5},
+          'token': session, 'session_id': 9, 'roles': ['picker'], 'user': {'id': userId},
           if (idleMinutes != null) 'idle_minutes': idleMinutes,
         });
       case '/v1/auth/logout':

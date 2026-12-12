@@ -16,9 +16,11 @@ class ApiException implements Exception {
 
   bool get isNetwork => status == 0;
 
-  /// No answer from the server itself (network, or a proxy's 502/503/504): the step may already be written,
-  /// so it is sent again with the same id, never as a new step.
-  bool get isUnanswered => isNetwork || status == 502 || status == 503 || status == 504;
+  /// No answer from the server itself (network, a proxy's 502/503/504, or a 5xx page that is not an answer of
+  /// the API — the server may have died after writing, review v16 A9): the step may already be written, so it is
+  /// sent again with the same id, never as a new step.
+  bool get isUnanswered =>
+      isNetwork || status == 502 || status == 503 || status == 504 || (status >= 500 && code.startsWith('http_'));
 
   @override
   String toString() => 'ApiException($status $code: $message)';

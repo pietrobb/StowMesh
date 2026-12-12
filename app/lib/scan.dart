@@ -158,14 +158,31 @@ class ScanThrough extends StatelessWidget {
 /// focused text field the hand-typed keys (and Enter, ESC, backspace) go to [onKey], so the screen can use
 /// them. A field for typing a code (connect, login, code by hand) gets the keys as usual. A [ScanThrough]
 /// field gets the hand-typed keys written in.
+///
+/// Review v16 A5: a digit and Enter pressed almost at once (gloves) are a quantity and a confirm, not a scan —
+/// no code is shorter than [minScan]; a scanner whose keys stop for a moment inside the code (busy Android,
+/// weak Bluetooth) is still one scan — a run of [minScan]+ keys faster than [scanGap] apart is never typed by
+/// hand, it waits up to [hiccup] for the rest, and without an Enter at the end it is a scan too.
 class KeyboardWedge {
-  KeyboardWedge(this.onCode, {this.onKey, this.typed = const Duration(milliseconds: 80)});
+  KeyboardWedge(this.onCode,
+      {this.onKey,
+      this.typed = const Duration(milliseconds: 80),
+      this.scanGap = const Duration(milliseconds: 30),
+      this.hiccup = const Duration(milliseconds: 500)});
+
+  static const minScan = 4;
 
   final void Function(String code) onCode;
   final void Function(PadKey key)? onKey;
   final Duration typed; // no next key within this time = typed by hand
+  final Duration scanGap; // keys of a scanner come closer than this
+  final Duration hiccup; // a scanner run may stop this long inside the code
   final _buf = StringBuffer();
   Timer? _flush;
+  Timer? _gap;
+  bool _gapPassed = false; // no key for [scanGap] since the last one
+  bool _fastRun = true; // every key of [_buf] came within [scanGap] of the one before
+  bool _holding = false; // a fast run stopped: waiting for the rest of the code
   TextEditingController? _held; // field the held keys belong to (null = the keypad, no field)
 
   void attach() => HardwareKeyboard.instance.addHandler(_onKey);
@@ -173,6 +190,7 @@ class KeyboardWedge {
   void detach() {
     HardwareKeyboard.instance.removeHandler(_onKey);
     _flush?.cancel();
+    _gap?.cancel();
   }
 
   /// null = no text field, a controller = ScanThrough field, otherwise a field for typing.
@@ -184,13 +202,54 @@ class KeyboardWedge {
     return (true, ctx.findAncestorWidgetOfExactType<ScanThrough>()?.controller);
   }
 
-  /// Writes the held keys into the field at the cursor, or gives them to [onKey] (they were typed by hand).
-  void _type() {
+  void _reset() {
     _flush?.cancel();
-    final c = _held;
-    final text = _buf.toString();
     _buf.clear();
     _held = null;
+    _fastRun = true;
+    _holding = false;
+  }
+
+  /// A key of a code: held until it is clear whether a scanner or a hand typed it.
+  void _hold(String ch, TextEditingController? field) {
+    if (_buf.isNotEmpty && _gapPassed && !_holding) _fastRun = false;
+    _holding = false;
+    _buf.write(ch);
+    _held = field;
+    _gapPassed = false;
+    _gap?.cancel();
+    _gap = Timer(scanGap, () => _gapPassed = true);
+    _flush?.cancel();
+    _flush = Timer(typed, _settle);
+  }
+
+  /// No key for [typed]: a hand typed the keys, unless they came as fast as a scanner (then the rest may follow).
+  void _settle() {
+    if (_fastRun && _buf.length >= minScan) {
+      _holding = true;
+      _flush = Timer(hiccup - typed, _code); // no Enter after a scanner run: the code is complete
+      return;
+    }
+    _type();
+  }
+
+  /// The held keys are a scanned code.
+  void _code() {
+    final code = _buf.toString();
+    _reset();
+    if (code.isNotEmpty) onCode(code);
+  }
+
+  /// Enter after held keys: a scan, unless they are few and the Enter came after a pause no scanner makes (a digit
+  /// typed and Enter right after it).
+  bool get _isCode => _holding || _buf.length >= minScan || (_fastRun && !_gapPassed);
+
+  /// Writes the held keys into the field at the cursor, or gives them to [onKey] (they were typed by hand).
+  void _type() {
+    if (_holding) return _code();
+    final c = _held;
+    final text = _buf.toString();
+    _reset();
     if (text.isEmpty) return;
     if (c == null) {
       for (final ch in text.split('')) {
@@ -218,11 +277,11 @@ class KeyboardWedge {
     if (e is KeyRepeatEvent && key != LogicalKeyboardKey.backspace) return onKey != null;
     if (enter || key == LogicalKeyboardKey.tab) {
       if (_buf.isNotEmpty) {
-        _flush?.cancel();
-        final code = _buf.toString();
-        _buf.clear();
-        onCode(code);
-        return true;
+        if (_isCode || onKey == null) {
+          _code();
+          return true;
+        }
+        _type();
       }
       if (!enter || onKey == null) return false;
       onKey!(PadKey.enter);
@@ -240,9 +299,7 @@ class KeyboardWedge {
     }
     final ch = e.character;
     if (ch != null && ch.isNotEmpty && ch.codeUnitAt(0) >= 0x20) {
-      _buf.write(ch);
-      _flush?.cancel();
-      _flush = Timer(typed, _type);
+      _hold(ch, null);
       return true;
     }
     return false;
@@ -252,6 +309,7 @@ class KeyboardWedge {
     if (_held != null && _held != field) _type();
     final key = e.logicalKey;
     final enter = key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter;
+    if (enter && _buf.isNotEmpty && !_isCode) _type(); // a digit and Enter right after it
     if (enter && _buf.isEmpty && onKey != null) {
       // Enter typed in a quantity field is the screen's main button, like without the field (review v16 A2);
       // held down it counts once
@@ -260,11 +318,7 @@ class KeyboardWedge {
     }
     if (enter || key == LogicalKeyboardKey.tab) {
       if (_buf.isEmpty) return false;
-      _flush?.cancel();
-      final code = _buf.toString();
-      _buf.clear();
-      _held = null;
-      onCode(code);
+      _code();
       return true;
     }
     final ch = e.character;
@@ -272,10 +326,7 @@ class KeyboardWedge {
       _type(); // e.g. backspace: first the held keys, then the key itself in the field
       return false;
     }
-    _buf.write(ch);
-    _held = field;
-    _flush?.cancel();
-    _flush = Timer(typed, _type);
+    _hold(ch, field);
     return true;
   }
 }
