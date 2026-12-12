@@ -62,8 +62,8 @@ version that arrives later ends as `superseded`.
 | Type | Aggregate | When |
 |---|---|---|
 | `order.ack` | inbound / outbound order | after a document (or a new version) was processed — results per line, including `error` lines |
-| `receipt.progress` | inbound order | a partial receipt: everything received since the previous part (corrections as negative lines) |
-| `receipt.closed` | inbound order | the receipt was closed — differences against the expected quantities; for returns also kind, origin, reason and condition per line |
+| `receipt.progress` | inbound order | a partial receipt: everything received since the previous part (corrections as negative lines); a line with goods damaged on arrival also has `damaged` — how many of `qty` were damaged (Z67) |
+| `receipt.closed` | inbound order | the receipt was closed — differences against the expected quantities, `damaged` on a line where something arrived damaged; for returns also kind, origin, reason and condition per line |
 | `pick.confirmed` | outbound order | the order is picked — picked and not delivered quantities per line |
 | `shipment.confirmed` | outbound order | the order is packed and handed over — parcels with SSCC, weight and contents per ERP line |
 | `order.cancel.result` | outbound order | a cancellation was done, or cannot be done (already shipped) |

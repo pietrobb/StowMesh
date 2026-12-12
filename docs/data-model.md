@@ -58,7 +58,8 @@ No ORM: SQL is written directly through a thin layer (`stowmesh/db.py`, psycopg2
   (sent again with a new send number).
 - **`lot`** — what came together, with a FIFO date, optional `best_before` and free attributes (`attrs`). Each
   receipt part is its own lot; `erp_confirmed_at` is set when the ERP confirms the part, and **only confirmed lots
-  are allocated** (opening stock needs no confirmation).
+  are allocated** (opening stock needs no confirmation). Goods damaged on arrival are a lot of their own
+  (`damaged`), always on hold in quarantine (Z67).
 
 ### 1.4 Stock and movements (the core)
 

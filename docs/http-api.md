@@ -96,6 +96,10 @@ the key is the parcel id written as a positive whole number (no sign, spaces or 
 1–64 printable characters. A parcel of another order is 409, a bad shape 422 (`invalid_value`). A key repeated in
 the JSON object itself (`{"5": "A", "5": "B"}`) is not detected — the JSON parser keeps the last value.
 
+`receive` takes an optional `condition`: `sellable` (default) or `damaged` (Z67). Damaged goods go only to a quarantine
+location (otherwise 409 `quarantine_required`), are put on hold with `receipt_damaged_hold` and the answer has
+`condition` and `hold`. Another value is 409 `bad_condition`, as in `receive_return`.
+
 ## 4. Reads
 
 All reads are `GET`, need a session (or service) token and never lock anything. Lists are paged with `after_id` /

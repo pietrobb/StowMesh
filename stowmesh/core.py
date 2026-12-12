@@ -36,6 +36,7 @@ DEFAULTS = {          # nastavenia skladu (tabuľka setting), ak ich zákazník 
     "live": "0",                    # Z26: po zapnutí prevádzky sa počiatočný stav nedá zapisovať
     "returns_unannounced": "1",     # Z40: skladník smie založiť vratku bez dokladu z ERP
     "return_damaged_hold": "DAMAGED",  # Z40: blokovanie poškodeného tovaru z vratky
+    "receipt_damaged_hold": "DAMAGED",  # Z67: blokovanie tovaru poškodeného pri príjme od dodávateľa
     "issue_unannounced": "1",       # Z63: výdaj bez dokladu z ERP (vedúci, kancelária)
     "loan_days": "0",               # Z64: predvolený termín vrátenia výpožičky v dňoch (0 = bez termínu)
     # docs/behaviour.md 3.5: vychystávanie (vlny, jazdy, zlučovanie, trasa)

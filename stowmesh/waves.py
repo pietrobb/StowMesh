@@ -70,7 +70,7 @@ SETTINGS = {
     "surplus_pct": _int_range(0), "surplus_qty": _int_range(0), "low_qty_confirm": _int_range(0),
     "tags_enabled": _choice("0", "1"), "signal_half_life_days": _int_range(1), "recount_daily": _int_range(0),
     "recount_min_score": _dec_pos, "later_limit": _int_range(1), "returns_unannounced": _choice("0", "1"),
-    "return_damaged_hold": lambda v: v, "issue_unannounced": _choice("0", "1"),
+    "return_damaged_hold": lambda v: v, "receipt_damaged_hold": lambda v: v, "issue_unannounced": _choice("0", "1"),
     "loan_days": _int_range(0, 3650),
     "pick_grouping": _choice(*GROUPING), "pick_group_key": _group_key,
     "pick_release": _choice("manual", "continuous"), "pick_assign": _choice("pull", "push"),
@@ -97,8 +97,8 @@ def set_setting(c, ctx, *, warehouse_id, name, value):
         v = SETTINGS[name](raw)
     except (ValueError, ArithmeticError):
         raise DomainError("bad_setting", f"Nastavenie {name}: neplatná hodnota {raw!r}") from None
-    if name in ("route_start", "route_end", "return_damaged_hold") and v:
-        table, col = ("hold_code", "code") if name == "return_damaged_hold" else ("location", "code")
+    if name in ("route_start", "route_end", "return_damaged_hold", "receipt_damaged_hold") and v:
+        table, col = ("hold_code", "code") if name.endswith("_damaged_hold") else ("location", "code")
         extra = "" if table == "hold_code" else " AND warehouse_id = %(w)s"
         if not c.scalar(f"SELECT COUNT(*) FROM {S}.{table} WHERE {col} = %(v)s{extra}", {"v": v, "w": warehouse_id}):
             raise DomainError("bad_setting", f"Nastavenie {name}: {v} neexistuje")

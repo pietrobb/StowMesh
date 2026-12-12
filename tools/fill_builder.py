@@ -67,7 +67,7 @@ COLS = {
     "receipt_part": "id order_id part_no status send_no created_at queued_at confirmed_at",
     "inbound_line": "id order_id line_no erp_line_id erp_item_code item_id qty_expected qty_received status "
                     "return_reason return_condition",
-    "lot": "id item_id inbound_line_id receipt_part_id erp_confirmed_at received_at fifo_date best_before attrs",
+    "lot": "id item_id inbound_line_id receipt_part_id erp_confirmed_at received_at fifo_date best_before attrs damaged",
     "outbound_order": "id warehouse_id erp_system_id erp_doc_id erp_doc_no erp_version kind ship_to priority status "
                       "cancel_reason picker_id created_at updated_at channel carrier_code due_at attrs",
     "outbound_line": "id order_id line_no erp_line_id erp_item_code item_id qty_ordered qty_allocated qty_picked "
@@ -291,7 +291,7 @@ class Builder:
                     lid = lots[(n, pid)] = o.id("lot")
                     la = (doc.get("lot_attrs") or {}).get(n)     # napr. dátum spotreby dávky
                     o.add("lot", lid, item, line_ids[n], pid, local(confirmed[pid]), local(t), t.date(),
-                          (doc.get("best_before") or {}).get(n), json.dumps(la, sort_keys=True) if la else "{}")
+                          (doc.get("best_before") or {}).get(n), json.dumps(la, sort_keys=True) if la else "{}", False)
                     self.lot_received[lid] = t
                 received[n] += q
                 exp = q3(expected)
@@ -491,7 +491,7 @@ class Builder:
 
     def new_lot(self, item, when, fifo):
         lid = self.o.id("lot")
-        self.o.add("lot", lid, item, None, None, None, local(when), fifo, None, "{}")
+        self.o.add("lot", lid, item, None, None, None, local(when), fifo, None, "{}", False)
         self.lot_received[lid] = when
         return lid
 

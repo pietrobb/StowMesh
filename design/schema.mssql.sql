@@ -29,7 +29,7 @@ CREATE TABLE stowmesh.setting (
     name NVARCHAR(40) NOT NULL,
     value NVARCHAR(200) NOT NULL,
     CONSTRAINT setting_pkey PRIMARY KEY (warehouse_id, name),
-    CONSTRAINT setting_ck1 CHECK (name IN ('pick_count_pct', 'surplus_pct', 'surplus_qty', 'low_qty_confirm', 'tags_enabled', 'signal_half_life_days', 'recount_daily', 'recount_min_score', 'later_limit', 'live', 'pick_count_cooldown_days', 'returns_unannounced', 'return_damaged_hold', 'pick_grouping', 'pick_group_key', 'pick_release', 'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc', 'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version', 'issue_unannounced', 'loan_days')),
+    CONSTRAINT setting_ck1 CHECK (name IN ('pick_count_pct', 'surplus_pct', 'surplus_qty', 'low_qty_confirm', 'tags_enabled', 'signal_half_life_days', 'recount_daily', 'recount_min_score', 'later_limit', 'live', 'pick_count_cooldown_days', 'returns_unannounced', 'return_damaged_hold', 'receipt_damaged_hold', 'pick_grouping', 'pick_group_key', 'pick_release', 'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc', 'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version', 'issue_unannounced', 'loan_days')),
     CONSTRAINT setting_warehouse_id_fkey FOREIGN KEY(warehouse_id) REFERENCES stowmesh.warehouse (id)
 )
 GO
@@ -882,6 +882,7 @@ CREATE TABLE stowmesh.lot (
     fifo_date DATE NOT NULL DEFAULT CAST(SYSDATETIME() AS date),
     best_before DATE NULL,
     attrs NVARCHAR(max) NOT NULL DEFAULT '{}',
+    damaged BIT NOT NULL DEFAULT 0,
     CONSTRAINT lot_pkey PRIMARY KEY (id),
     CONSTRAINT lot_attrs_json CHECK (ISJSON(attrs) = 1 AND LEFT(LTRIM(TRANSLATE(attrs, CHAR(9) + CHAR(10) + CHAR(13), '   ')), 1) = '{'),
     CONSTRAINT lot_id_item_id_key UNIQUE (id, item_id),
@@ -897,7 +898,7 @@ CREATE INDEX lot_inbound_line ON stowmesh.lot (inbound_line_id) WHERE inbound_li
 GO
 
 -- receipt_part_id prvý: potvrdenie časti príjmu (UPDATE lot ... WHERE receipt_part_id) by inak prechádzalo celú tabuľku
-CREATE UNIQUE INDEX lot_part ON stowmesh.lot (receipt_part_id, inbound_line_id, best_before) WHERE receipt_part_id IS NOT NULL
+CREATE UNIQUE INDEX lot_part ON stowmesh.lot (receipt_part_id, inbound_line_id, best_before, damaged) WHERE receipt_part_id IS NOT NULL
 GO
 
 CREATE TABLE stowmesh.pick_rule (

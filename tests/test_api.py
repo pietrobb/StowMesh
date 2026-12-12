@@ -116,6 +116,23 @@ def test_receipt_flow_over_http(api):
     assert w.stock(w.a1, w.x)[0] == 5
 
 
+def test_damaged_receipt_over_http(api):
+    """Z67: čítačka pošle stav tovaru; poškodený iba do karantény."""
+    w = api.w
+    with w.db.begin() as c:
+        zone = c.scalar(f"SELECT zone_id FROM {S}.location WHERE id = %(id)s", {"id": w.a1})
+        quarantine = _insert(c, "location", dict(warehouse_id=w.wh, zone_id=zone, code="API-KAR", kind="quarantine"))
+    o = api.cmd("create_inbound_order", api.erp, warehouse_id=w.wh, erp_system_id=w.erp, erp_doc_id="API-PRI-DMG",
+                erp_doc_no="API-PRI-DMG", lines=[["1", "X100", "2"]])
+    line = o.json()["lines"][0]["line_id"]
+    jano = api.login(api.rf1, "jano", "123456")
+    r = api.cmd("receive", jano, inbound_line_id=line, qty=1, location_id=w.dock, condition="damaged")
+    assert (r.status_code, r.json()["error"]) == (409, "quarantine_required")
+    r = api.cmd("receive", jano, inbound_line_id=line, qty=1, location_id=quarantine, condition="damaged")
+    assert r.status_code == 200, r.text
+    assert (r.json()["condition"], r.json()["hold"]) == ("damaged", "DAMAGED")
+
+
 def test_roles_and_domain_errors(api):
     w = api.w
     jano = api.login(api.rf1, "jano", "123456")

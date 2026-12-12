@@ -28,7 +28,7 @@ CREATE TABLE stowmesh.setting (
     CONSTRAINT setting_ck1 CHECK (name IN ('pick_count_pct', 'surplus_pct', 'surplus_qty', 'low_qty_confirm', 'tags_enabled',
                                           'signal_half_life_days', 'recount_daily', 'recount_min_score', 'later_limit',
                                           'live', 'pick_count_cooldown_days', 'returns_unannounced',
-                                          'return_damaged_hold', 'pick_grouping', 'pick_group_key', 'pick_release',
+                                          'return_damaged_hold', 'receipt_damaged_hold', 'pick_grouping', 'pick_group_key', 'pick_release',
                                           'pick_assign', 'pick_abandon_min', 'route_start', 'route_end', 'pick_alloc',
                                           'pick_alloc_days', 'pick_min_life_days', 'pick_stop_s', 'pick_speed_mps', 'route_version',
                                           'issue_unannounced', 'loan_days')),
@@ -833,6 +833,7 @@ CREATE TABLE stowmesh.lot (
     fifo_date DATE DEFAULT CURRENT_DATE NOT NULL,
     best_before DATE,
     attrs JSONB DEFAULT '{}' NOT NULL,
+    damaged BOOLEAN DEFAULT false NOT NULL,
     CONSTRAINT lot_pkey PRIMARY KEY (id),
     CONSTRAINT lot_attrs_json CHECK (jsonb_typeof(attrs) = 'object'),
     CONSTRAINT lot_id_item_id_key UNIQUE (id, item_id),
@@ -846,7 +847,7 @@ CREATE TABLE stowmesh.lot (
 CREATE INDEX lot_inbound_line ON stowmesh.lot (inbound_line_id) WHERE inbound_line_id IS NOT NULL;
 
 -- receipt_part_id prvý: potvrdenie časti príjmu (UPDATE lot ... WHERE receipt_part_id) by inak prechádzalo celú tabuľku
-CREATE UNIQUE INDEX lot_part ON stowmesh.lot (receipt_part_id, inbound_line_id, best_before) NULLS NOT DISTINCT WHERE receipt_part_id IS NOT NULL;
+CREATE UNIQUE INDEX lot_part ON stowmesh.lot (receipt_part_id, inbound_line_id, best_before, damaged) NULLS NOT DISTINCT WHERE receipt_part_id IS NOT NULL;
 
 -- docs/behaviour.md 3.5: pravidlá vychystávania. Zmena = nová sada (rule_set) celá naraz; stará dostane valid_to.
 -- Riadky sa nemenia, jazda si pamätá pravidlo, s ktorým vznikla.

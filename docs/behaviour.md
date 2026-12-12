@@ -54,6 +54,10 @@ Each process: trigger → steps → result → rules.
   receiving location and a lot. Several workers can receive the same document at once.
 - **Differences:** over, short and unordered goods are kept per line; closing the receipt shows them and asks for
   confirmation.
+- **Damaged on arrival** (Z67): the worker marks the scan as damaged (`receive` with `condition = damaged`). The
+  goods may go only to a quarantine location, are put on hold (`receipt_damaged_hold`) as a lot of their own and
+  count as received. The ERP gets the damaged quantity per line in `receipt.progress` and `receipt.closed`; a claim
+  to the supplier or a credit note is up to the adapter — Stowmesh creates no document for it.
 - **Partial receipts to the ERP.** At a configurable interval (an hour, end of shift, daily) Stowmesh sends the ERP a
   partial receipt (`receipt.progress`) with everything received since the previous part. A correction after a part
   was sent goes into the next part as a negative line. Closing the receipt sends the last part and the differences
@@ -317,6 +321,7 @@ Settings are per warehouse (`setting` table, command `set_setting`, read `GET /v
 | `pick_count_cooldown_days` | 90 | a whole location is offered for counting while picking if nobody counted it for this many days |
 | `returns_unannounced` | 1 | workers may create a return without an ERP document |
 | `return_damaged_hold` | DAMAGED | hold code for damaged returned goods |
+| `receipt_damaged_hold` | DAMAGED | hold code for goods damaged on arrival from a supplier |
 | `issue_unannounced` | 1 | issues without an ERP document are allowed |
 | `loan_days` | 0 | default loan period in days (0 = no due date) |
 | `pick_grouping` | none | highest consolidation level: none, pick, handling_unit, parcel |

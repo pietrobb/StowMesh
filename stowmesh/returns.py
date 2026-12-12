@@ -11,12 +11,11 @@ podľa toho, čo jeho ERP podporuje — Stowmesh o ERP nič nepredpokladá.
 """
 from uuid import uuid4
 
-from .core import (S, DomainError, effective, insert, lock, locked, new_status, normalize_code, quantity, set_status,
+from .core import (S, DomainError, insert, lock, locked, new_status, normalize_code, quantity, set_status,
                    setting, update)
-from .receipt import check_receivable, receive_line
+from .receipt import CONDITIONS, check_receivable, damaged_hold, receive_line, require_quarantine
 
 COMMANDS = ("upsert_return_reason", "create_return", "receive_return", "cancel_return")
-CONDITIONS = ("sellable", "damaged")
 
 
 def upsert_return_reason(c, ctx, *, code, name):
@@ -67,10 +66,7 @@ def cancel_return(c, ctx, *, order_id):
 
 
 def _damaged_hold(c, wh):
-    code = setting(c, wh, "return_damaged_hold")
-    if not c.scalar(f"SELECT COUNT(*) FROM {S}.hold_code WHERE code = %(c)s", {"c": code}):
-        insert(c, "hold_code", dict(code=code, name="Poškodený tovar z vratky"), returning=False)
-    return code
+    return damaged_hold(c, wh, "return_damaged_hold", "Poškodený tovar z vratky")
 
 
 def _return_line(c, ctx, order, item_id, reason, condition):
@@ -113,10 +109,8 @@ def receive_return(c, ctx, *, order_id, item_id, qty, location_id, reason, condi
     if order.kind != "customer_return":
         raise DomainError("bad_state", f"Doklad {order.erp_doc_no} nie je vratka od zákazníka")
     check_receivable(order)
-    eff = effective(c, location_id)
     if condition == "damaged":
-        if eff.effective_kind != "quarantine":
-            raise DomainError("quarantine_required", f"Poškodený tovar patrí do karantény, nie na {eff.code}")
+        require_quarantine(c, location_id)
         hold = _damaged_hold(c, order.warehouse_id)
     else:
         hold = order.hold_on_receipt

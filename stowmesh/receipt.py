@@ -1,8 +1,10 @@
 """Príjem (4.1): skeny do dávky otvorenej časti, čiastočné príjemky do ERP, potvrdenie, oprava skenu (Z12, Z35)."""
 import json
 
-from .core import (S, D, NOW, DomainError, DBNOW, add_stock, emit, find_tag, goods_target, insert, location, lock, locked, move,
-                   new_status, one, parse_tag, quantity, require_role, set_status, take_stock, update)
+from .core import (S, D, NOW, DomainError, DBNOW, add_stock, effective, emit, find_tag, goods_target, insert, location, lock,
+                   locked, move, new_status, one, parse_tag, quantity, require_role, set_status, setting, take_stock, update)
+
+CONDITIONS = ("sellable", "damaged")
 
 COMMANDS = ("receive", "correct_receipt", "close_receipt_part", "ack_receipt_part", "reject_receipt_part",
             "resend_receipt_part", "close_receipt")
@@ -33,16 +35,40 @@ def _lock_order_line(c, inbound_line_id):
     return order, line
 
 
-def receive(c, ctx, *, inbound_line_id, qty, location_id, fifo_date=None, best_before=None, tag_code=None):
+def damaged_hold(c, wh, name, label):
+    """Kód blokovania poškodeného tovaru z nastavenia skladu; ak ešte nie je v číselníku, založí sa."""
+    code = setting(c, wh, name)
+    if not c.scalar(f"SELECT COUNT(*) FROM {S}.hold_code WHERE code = %(c)s", {"c": code}):
+        insert(c, "hold_code", dict(code=code, name=label), returning=False)
+    return code
+
+
+def require_quarantine(c, location_id):
+    eff = effective(c, location_id)
+    if eff.effective_kind != "quarantine":
+        raise DomainError("quarantine_required", f"Poškodený tovar patrí do karantény, nie na {eff.code}")
+
+
+def receive(c, ctx, *, inbound_line_id, qty, location_id, fifo_date=None, best_before=None, tag_code=None,
+            condition="sellable"):
     """Sken príjmu na lokáciu (alebo do nálepky na nej). Dávka = riadok × otvorená časť (Z35); kým ERP
-    časť nepotvrdí, zásoba sa nerezervuje. Blokovanie iba ak ho príjemka žiada (N21)."""
+    časť nepotvrdí, zásoba sa nerezervuje. Blokovanie iba ak ho príjemka žiada (N21). Poškodený tovar (Z67)
+    sa prijme iba do karantény, blokovaný, ako vlastná dávka; ERP sa dozvie počet poškodených."""
     q = quantity(qty)
+    if condition not in CONDITIONS:
+        raise DomainError("bad_condition", f"Stav tovaru je {' alebo '.join(CONDITIONS)}, nie {condition}")
     order, line = _lock_order_line(c, inbound_line_id)
     if order.kind == "customer_return":
         raise DomainError("return_details_required",
                           f"Vratka {order.erp_doc_no} sa prijíma s dôvodom a stavom tovaru (receive_return)")
-    return receive_line(c, ctx, order, line, q, location_id, fifo_date=fifo_date, best_before=best_before, tag_code=tag_code,
-                        hold=order.hold_on_receipt)
+    hold, damaged = order.hold_on_receipt, condition == "damaged"
+    if damaged:
+        check_receivable(order, line)
+        require_quarantine(c, location_id)
+        hold = damaged_hold(c, order.warehouse_id, "receipt_damaged_hold", "Poškodený tovar pri príjme")
+    r = receive_line(c, ctx, order, line, q, location_id, fifo_date=fifo_date, best_before=best_before,
+                     tag_code=tag_code, hold=hold, damaged=damaged)
+    return {**r, "condition": condition}
 
 
 def check_receivable(order, line=None):
@@ -52,7 +78,8 @@ def check_receivable(order, line=None):
         raise DomainError("bad_state", f"Riadok {line.line_no} je {line.status}: {line.error_text or ''}")
 
 
-def receive_line(c, ctx, order, line, q, location_id, *, fifo_date, tag_code, hold, loc=None, best_before=None):
+def receive_line(c, ctx, order, line, q, location_id, *, fifo_date, tag_code, hold, loc=None, best_before=None,
+                 damaged=False):
     """Príjem q na riadok (príjemka aj riadok zamknuté volajúcim) s daným blokovaním."""
     check_receivable(order, line)
     loc = loc or location(c, location_id)
@@ -76,12 +103,14 @@ def receive_line(c, ctx, order, line, q, location_id, *, fifo_date, tag_code, ho
 
     set_status(c, ctx, "inbound_order", order.id, order.status, "receiving")
     part_id = _open_part(c, ctx, order.id)
-    # dávka = riadok × časť × dátum spotreby (P1): iný dátum na obale v tej istej dodávke je iná dávka
+    # dávka = riadok × časť × dátum spotreby (P1) × poškodené (Z67): iný dátum na obale v tej istej dodávke
+    # je iná dávka, poškodené kusy tiež
     lot_id = c.scalar(f"SELECT id FROM {S}.lot WHERE inbound_line_id = %(l)s AND receipt_part_id = %(p)s "
-                      "AND (best_before = %(bb)s OR (best_before IS NULL AND %(bb)s IS NULL))",
-                      {"l": line.id, "p": part_id, "bb": best_before})
+                      "AND (best_before = %(bb)s OR (best_before IS NULL AND %(bb)s IS NULL)) AND damaged = %(d)s",
+                      {"l": line.id, "p": part_id, "bb": best_before, "d": damaged})
     if lot_id is None:
-        vals = dict(item_id=line.item_id, inbound_line_id=line.id, receipt_part_id=part_id, best_before=best_before)
+        vals = dict(item_id=line.item_id, inbound_line_id=line.id, receipt_part_id=part_id, best_before=best_before,
+                    damaged=damaged)
         if fifo_date is not None:
             vals["fifo_date"] = fifo_date
         lot_id = insert(c, "lot", vals)
@@ -121,14 +150,27 @@ def correct_receipt(c, ctx, *, stock_id, qty, reason):
     return {"part_id": part_id, "qty_received": received}
 
 
+_SIGNED = "CASE WHEN m.kind = 'receipt' THEN m.qty ELSE -m.qty END"
+_DAMAGED = f"SUM(CASE WHEN lt.damaged = %(yes)s THEN {_SIGNED} ELSE 0 END)"
+
+
 def _part_lines(c, part_id):
     return c.all(f"""
 SELECT l.line_no, l.erp_line_id, l.erp_item_code, l.return_reason, l.return_condition,
-       SUM(CASE WHEN m.kind = 'receipt' THEN m.qty ELSE -m.qty END) AS qty
-  FROM {S}.stock_movement m JOIN {S}.inbound_line l ON l.id = m.inbound_line_id
+       SUM({_SIGNED}) AS qty, {_DAMAGED} AS damaged
+  FROM {S}.stock_movement m JOIN {S}.inbound_line l ON l.id = m.inbound_line_id JOIN {S}.lot lt ON lt.id = m.lot_id
  WHERE m.receipt_part_id = %(p)s AND m.kind IN ('receipt', 'unreceive')
  GROUP BY l.erp_line_id, l.erp_item_code, l.line_no, l.return_reason, l.return_condition
- ORDER BY l.line_no""", {"p": part_id})
+ ORDER BY l.line_no""", {"p": part_id, "yes": True})
+
+
+def _damaged_by_line(c, order_id):
+    """Z67: poškodené kusy prijaté na riadky príjemky (po opravách skenu)."""
+    return {r.id: D(r.damaged) for r in c.all(f"""
+SELECT l.id, {_DAMAGED} AS damaged
+  FROM {S}.stock_movement m JOIN {S}.inbound_line l ON l.id = m.inbound_line_id JOIN {S}.lot lt ON lt.id = m.lot_id
+ WHERE l.order_id = %(o)s AND m.kind IN ('receipt', 'unreceive')
+ GROUP BY l.id""", {"o": order_id, "yes": True})}
 
 
 def _doc_head(order):
@@ -139,8 +181,10 @@ def _doc_head(order):
     return head
 
 
-def _line_out(order, r, **values):
+def _line_out(order, r, damaged=0, **values):
     out = {"erp_line_id": r.erp_line_id, **values}
+    if damaged:                         # Z67: iba keď na riadku niečo prišlo poškodené
+        out["damaged"] = D(damaged)
     if order.kind == "customer_return":
         out.update(line_no=r.line_no, erp_item_code=r.erp_item_code, return_reason=r.return_reason,
                    return_condition=r.return_condition)
@@ -172,7 +216,7 @@ def _emit_part(c, order, part_id, send_no, **extra):
     lines = _part_lines(c, part_id)
     emit(c, order.erp_system_id, "receipt.progress", "inbound_order", order.id,
          {**_doc_head(order), "part_id": part_id, "send_no": send_no, **extra,
-          "lines": [_line_out(order, r, erp_item_code=r.erp_item_code, qty=D(r.qty)) for r in lines]},
+          "lines": [_line_out(order, r, r.damaged, erp_item_code=r.erp_item_code, qty=D(r.qty)) for r in lines]},
          stock_effect=[(r.erp_item_code, r.qty) for r in lines],
          idempotency_key=_key(part_id, send_no))
 
@@ -305,10 +349,11 @@ def close_receipt(c, ctx, *, order_id, confirm_discrepancies=False):
     set_status(c, ctx, "inbound_order", order.id, "received", "closed",
                extra={"discrepancies_confirmed_by": ctx.user_id, "discrepancies_confirmed_at": DBNOW}
                if diff else None)
+    damaged = _damaged_by_line(c, order.id)
     emit(c, order.erp_system_id, "receipt.closed", "inbound_order", order.id,
          {**_doc_head(order),
-          "lines": [_line_out(order, ln, expected=ln.qty_expected, received=ln.qty_received, status=ln.status,
-                              error=ln.error_text) for ln in lines]})
+          "lines": [_line_out(order, ln, damaged.get(ln.id, 0), expected=ln.qty_expected, received=ln.qty_received,
+                              status=ln.status, error=ln.error_text) for ln in lines]})
     return {"order_id": order.id, "status": "closed", "discrepancies": len(diff)}
 
 
