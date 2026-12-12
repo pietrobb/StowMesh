@@ -90,16 +90,22 @@ The APK can be installed directly (no app store needed), e.g. through the device
 An APK for warehouse workers is built only through the gate, from the repository root:
 
 ```
-python -m tools.app_gate            # analyze, all tests, 1000 runs of the operator-mistake simulator, APK
-python -m tools.app_gate --no-apk   # the checks only, while developing
+python -m tools.app_gate                 # pinned Flutter, all tests, 2 × 1000 simulator runs (phone, Zebra), APK
+python -m tools.app_gate --no-apk        # the checks only, while developing
+python -m tools.app_gate --verify X.apk  # may this APK go to the devices?
 ```
 
-The tests include `test/operator_mistakes_test.dart` (mistakes found on real devices, each a scenario that first
-failed), `test/operator_monkey_test.dart` (a careless picker: random wrong scans, double taps, keypad keys and
-answers, then a careful picker who must finish the order — it must never get stuck, throw, or show a refusal without
-a message) and `test/zebra_layout_test.dart` (every picking step whole on a 480×800 scanner). A mistake a worker
-finds becomes a new scenario before it is fixed. The gate builds only from committed `app/` and writes the commit
-and the SHA-256 of the APK into `build/app_gate.json`; upload only an APK with that hash.
+The gate runs only on the Flutter version in `app/.flutter-version` (CI uses the same), gets the packages exactly
+as in `pubspec.lock`, and refuses a skipped test. The tests include `test/operator_mistakes_test.dart` (mistakes
+found on real devices, each a scenario that first failed), `test/review_v16_test.dart` (situations from the review
+of the tests: lost answers, the keypad on every screen, the Zebra screen), `test/operator_monkey_test.dart` (a
+careless picker: random wrong scans, double taps, keypad keys and answers, then a careful picker who must finish the
+order — it must never get stuck, throw, or show a refusal without a message) and `test/zebra_layout_test.dart`
+(every picking step whole on a 480×800 scanner). The simulator runs 1000 seeds on a phone and 1000 on the Zebra
+screen; the seeds move with the commit, so every version meets new runs. A mistake a worker finds becomes a new
+scenario before it is fixed. The gate builds only from committed `app/`, checks again after the tests that nothing
+in `app/` changed, and writes the commit, the Flutter version, the hash of `pubspec.lock` and the SHA-256 of the APK
+into `build/app_gate.json`; upload only an APK that passes `--verify`.
 
 ### Release signing key
 

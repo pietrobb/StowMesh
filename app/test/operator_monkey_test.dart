@@ -10,6 +10,7 @@ import 'package:stowmesh_scanner/widgets/stow_ui.dart';
 
 import 'fake_server.dart';
 import 'pick_test.dart' show openOrder;
+import 'zebra_screen.dart';
 
 /// Simulated careless picker: a random run of mistakes (wrong place, wrong item, unknown codes, keypad keys,
 /// "later", lost network, slow Wi-Fi, random answers, impatient taps / double taps / sliding taps / scans / Enter
@@ -17,7 +18,13 @@ import 'pick_test.dart' show openOrder;
 /// careful picker must finish the document from the right places with the right quantities — the app must never
 /// get stuck, throw, or lose a refusal without a message. Failures print the seed and the actions.
 ///
-/// MONKEY_SEEDS=1000 runs more seeds (release gate); the default keeps CI fast.
+/// MONKEY_SEEDS=1000 runs more seeds (release gate); the default keeps CI fast. MONKEY_SEED_BASE moves the seeds
+/// (the gate takes it from the commit, so every version meets other runs — review v16 T9); the seeds in
+/// [_regressionSeeds] (runs that once failed) always run too. MONKEY_SCREEN=zebra runs on the screen of the
+/// Zebra MC3300x (320 × 533 dp, compact layout, font ×1.15, real fonts — review v16 T1).
+
+/// Seeds that once found a fault; they run in every gate.
+const _regressionSeeds = <int>[];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};
 
@@ -259,11 +266,17 @@ class _Run {
 }
 
 void main() {
-  final seeds = int.tryParse(Platform.environment['MONKEY_SEEDS'] ?? '') ?? 60;
+  final env = Platform.environment;
+  final count = int.tryParse(env['MONKEY_SEEDS'] ?? '') ?? 60;
+  final base = int.tryParse(env['MONKEY_SEED_BASE'] ?? '') ?? 0;
+  final zebra = env['MONKEY_SCREEN'] == 'zebra';
+  final seeds = {for (var i = 1; i <= count; i++) base + i, ..._regressionSeeds};
   const steps = 25;
+  if (zebra) setUpAll(loadRealFonts);
 
-  for (var seed = 1; seed <= seeds; seed++) {
-    testWidgets('careless picker, seed $seed', (tester) async {
+  for (final seed in seeds) {
+    testWidgets('careless picker, seed $seed${zebra ? ' (Zebra)' : ''}', (tester) async {
+      if (zebra) useZebraScreen(tester, fontScale: 1.15);
       final (server, hub) = await openOrder(tester, _warehouse());
       hub.startKeyboard();
       addTearDown(hub.dispose);
