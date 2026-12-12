@@ -35,6 +35,7 @@ import 'zebra_screen.dart';
 const _regressionSeeds = <int>[
   7113, 7117, 7134, 7291, 7383, // 12.12.2026: the document opened while the answer got lost — an empty screen, no Retry
   9824, // 12.12.2026: Retry of a lost "close parcel" left the closed parcel as the current one
+  63432, // 12.12.2026 (Zebra): a "later" written after the app gave up (16 s) was blamed on the next Enter
 ];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};
@@ -316,6 +317,12 @@ class _Run {
     await tester.pump(Duration(milliseconds: gap));
     await doB();
     await settle();
+    // slower than the app waits: the server writes the steps after the app gave up — within this move, so the
+    // next move is not blamed for them
+    if (server.latency > const Duration(seconds: 15)) {
+      await tester.pump(server.latency);
+      await settle();
+    }
     server.latency = latency;
     final picks = _picksSince(before);
     if (picks > 1) violation = 'overlapping actions sent $picks picks';
