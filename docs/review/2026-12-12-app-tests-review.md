@@ -2,6 +2,43 @@
 
 Dátum: 12. 12. 2026 · Commit: `b3a4330` (vetva `main`) · Rozsah: `app/test/`, `app/lib/` (len čítanie), `tools/app_gate.py`
 
+Overovacie testy: vetva `claude/inspiring-ramanujan-xti6w5`, priečinok `app/test_review/`
+(https://github.com/pietrobb/StowMesh/tree/claude/inspiring-ramanujan-xti6w5/app/test_review)
+
+## Zhrnutie
+
+Testy chránia pred chybami z pilotu dobre: všetkých 11 scenárov aj 1 000 behov simulátora prechádza, aj na rozmere
+Zebry. Simulujú však inú čítačku a iný server, než sú v sklade:
+
+1. **Testy nebežia na Zebre.** Všetky testy správania aj simulátor bežia na obrazovke 412×1600 dp. Kompaktné rozloženie
+   pre čítačku kontroluje len `zebra_layout_test`, a to iba či sa obrazovka zmestí.
+2. **Falošný server je ochotnejší ako skutočný.** Nestráca odpovede na načítanie (GET) a nekontroluje nálepky. Práve
+   preto testy prehliadli **chybu, ktorá zapíše vychystanie dvakrát** (A1).
+3. **Simulátor väčšinu času stojí pri štítku balíka.** Až 78 % jeho krokov pripadá na „naskenuj štítok balíka“. Krok
+   počtu, otázka a „Skúsiť znova“, kde vznikli nálezy z pilotu, dostanú spolu len 5 %.
+4. **Oprava klávesnice z pilotu je len pri vychystávaní.** Na inventúre, príjme a zaskladnení klávesnica čítačky pri
+   počte stále nefunguje (A2).
+5. **Výsledok brány závisí od počítača.** Brána nepripína verziu Flutteru, preto na inom počítači to isté APK môže
+   prejsť aj neprejsť (G1).
+
+Spolu: 10 chýb v aplikácii (A1–A10), 9 slabých miest v testoch (T1–T9) a 4 nálezy v bráne (G1–G4). 18 overovacích
+testov dnes zlyháva, každý potvrdzuje jeden nález.
+
+## Odporúčané poradie
+
+| Poradie | Čo | Nálezy | Prečo práve teraz |
+|---|---|---|---|
+| 1 | Opraviť dvojité vychystanie po stratenom načítaní | A1 | Tichá chyba v zásobách, stačí výpadok Wi-Fi |
+| 2 | Klávesnica (číslice, Enter) na inventúre, príjme a zaskladnení | A2 | Rovnaká chyba ako v pilote, na ďalších obrazovkách |
+| 3 | Pripnúť Flutter, kontrolovať `pubspec.lock` po testoch | G1 | Inak brána nedáva rovnaký výsledok na každom počítači |
+| 4 | Falošný server: stratené GET, kontrola nálepky a úlohy, 500, 401 | T2 | Bez toho simulátor nenájde triedu chýb typu A1 |
+| 5 | Simulátor: rozmer Zebry v bráne, vyváženie stavov, kontrola miesta a balíka | T1, T3, T5 | Simulátor dnes skúša hlavne krok štítku balíka |
+| 6 | Sken počas otázky, Späť pri otázke, uzavretie balíka s otázkou, zámok orientácie | A3, A4, A7, A8 | Drobné opravy, každá je jeden „nereaguje“ v sklade |
+| 7 | Simulátor pre inventúru, potom príjem | časť 4 | Najčastejšie ručne zadávané počty |
+
+Každý nález podľa vášho pravidla „najprv červený scenár“ už má červený test v `app/test_review/`. Po oprave sa
+test presunie do `app/test/`.
+
 ## Ako som postupoval
 
 - Prečítal som celý kód obrazovky vychystávania, spoločné časti (`work_steps.dart`, `scan.dart`, `scan_bar.dart`,
