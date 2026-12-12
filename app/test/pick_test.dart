@@ -144,7 +144,7 @@ void main() {
     final fake = FakeServer()..askAfterPick = null;
     final (server, hub) = await openOrder(tester, fake);
     await scan(tester, hub, '000000000000000123');
-    await scan(tester, hub, 'TG0000000018');                     // tag = place and item at once
+    await scan(tester, hub, 'TG0000000026');                     // tag = place and item at once
     expect(prompt(tester), 'Skontroluj počet a potvrď');
 
     server.loseNextAnswer = true;
@@ -159,7 +159,7 @@ void main() {
     final picks = server.sent('pick').toList();
     expect(picks, hasLength(2));
     expect(picks[0]['step_id'], picks[1]['step_id']);
-    expect(picks[1], containsPair('tag_code', 'TG0000000018'));
+    expect(picks[1], containsPair('tag_code', 'TG0000000026'));
     expect(picks[1].containsKey('location_id'), isFalse);
     expect(server.picks, 1);
     expect(find.text('Doklad VY-001 je vychystaný'), findsWidgets);

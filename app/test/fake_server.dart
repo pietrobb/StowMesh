@@ -25,6 +25,11 @@ class FakeServer {
   bool expireFirstPick = false; // the goods at the place of the first pick are expired: replanned to B-05-01
   bool loseNextAnswer = false; // the next command is done, but its answer is lost (Wi-Fi)
   int? proxyNextAnswer; // the next command is done, but the proxy answers with this status (502/504)
+  String? loseNextGet; // the next GET whose path starts with this is answered, but the answer is lost (Wi-Fi)
+  bool loseNextRequest = false; // the next command is lost on the way: the server never sees it
+  (int, String)? failNext; // the next request gets this status and raw body (e.g. 500 with an HTML page)
+  final acceptedSteps = <String>{}; // step ids the server wrote
+  String? lastRefusal; // message of the last refused command
   Duration latency = Duration.zero; // slow Wi-Fi: every answer comes this late (set after the login)
   Map<String, Object?>? askAfterPick = {'question': 'empty', 'location_id': 101, 'item_id': 40};
   int picks = 0;
@@ -304,8 +309,31 @@ class FakeServer {
       http.Response.bytes(utf8.encode(jsonEncode(body)), status, headers: {'content-type': 'application/json'});
 
   Future<http.Response> handle(http.Request r) async {
+    final lose = loseNextGet != null && r.method == 'GET' && r.url.path.startsWith(loseNextGet!);
+    final res = await _handle(r);
+    if (lose) {
+      loseNextGet = null;
+      throw http.ClientException('connection reset');
+    }
+    if (res.statusCode >= 400 && res.statusCode < 500 && r.url.path.startsWith('/v1/commands/')) {
+      final b = res.headers['content-type'] == 'application/json' ? jsonDecode(res.body) : null;
+      lastRefusal = b is Map ? '${b['message']}' : res.body;
+    }
+    return res;
+  }
+
+  Future<http.Response> _handle(http.Request r) async {
     calls.add('${r.method} ${r.url.path}');
     if (latency > Duration.zero) await Future<void>.delayed(latency);
+    final fail = failNext;
+    if (fail != null) {
+      failNext = null;
+      return http.Response(fail.$2, fail.$1);
+    }
+    if (loseNextRequest && r.url.path.startsWith('/v1/commands/')) {
+      loseNextRequest = false;
+      throw http.ClientException('connection reset');
+    }
     final token = (r.headers['Authorization'] ?? '').replaceFirst('Bearer ', '');
     final isDevice = token == deviceToken;
     final isSession = session != null && token == session;
@@ -417,7 +445,16 @@ class FakeServer {
     final step = b['step_id'] as String;
     commands.add({'command': name, ...b});
     final done = _steps[step];
-    if (done != null) return _json(200, {...done, 'replayed': true});
+    if (done != null) {
+      // like the real server: the same step id with other data is an error, not the stored answer
+      final first = commands.firstWhere((c) => c['step_id'] == step);
+      String body(Map<String, dynamic> c) => jsonEncode({...c}..remove('client_time'));
+      if (body(first) != body({'command': name, ...b})) {
+        refused++;
+        return _json(409, {'error': 'step_conflict', 'message': 'Krok $step už bol použitý s inými údajmi'});
+      }
+      return _json(200, {...done, 'replayed': true});
+    }
     Map<String, dynamic> result;
     switch (name) {
       case 'take_next_run':
@@ -477,6 +514,25 @@ class FakeServer {
           refused++;
           return _json(409, {'error': 'task_closed', 'message': 'Úloha je už uzavretá'});
         }
+        final tag = b['tag_code'] as String?;
+        if (tag != null) {
+          final t = locations[tag];
+          if (t == null) {
+            refused++;
+            return _json(409, {'error': 'unknown_tag', 'message': 'Nálepka $tag nie je v systéme'});
+          }
+          if (t['tag_item_id'] != task['item_id']) {
+            refused++;
+            return _json(409, {'error': 'wrong_item', 'message': 'Nálepka $tag patrí inému artiklu'});
+          }
+        }
+        final parcelId = b['parcel_id'];
+        if (parcelId != null &&
+            !parcels.values.any((p) => p['parcel_id'] == parcelId && p['status'] == 'open' &&
+                p['outbound_order_id'] == task['order_id'])) {
+          refused++;
+          return _json(409, {'error': 'bad_parcel', 'message': 'Balík nie je otvorený balík tejto výdajky'});
+        }
         final at = b['location_id'];
         if (itemPlaces != null && at != null && !(itemPlaces![task['item_id']]?.contains(at) ?? false)) {
           refused++;
@@ -507,13 +563,24 @@ class FakeServer {
           pickRows.removeWhere((x) => x['task_id'] == b['task_id']);
         }
         result = {'task_id': b['task_id'], 'task_status': 'done', 'ask': ?askAfterPick};
+      case 'pick_short' || 'pick_later' when !pickRows.any((x) => x['task_id'] == b['task_id']):
+        refused++;
+        return _json(409, {'error': 'task_closed', 'message': 'Úloha je už uzavretá'});
       case 'pick_short':
         pickRows.removeWhere((x) => x['task_id'] == b['task_id']);
         result = {'task_id': b['task_id'], 'short': '2.000'};
       case 'pick_later':
         final i = pickRows.indexWhere((x) => x['task_id'] == b['task_id']);
-        pickRows.add(pickRows.removeAt(i < 0 ? 0 : i));
+        pickRows.add(pickRows.removeAt(i));
         result = {'task_id': b['task_id'], 'later_by': 1};
+      case 'close_parcel':
+        final p = parcels.values.where((x) => x['parcel_id'] == b['parcel_id']).firstOrNull;
+        if (p == null || p['status'] != 'open') {
+          refused++;
+          return _json(409, {'error': 'bad_parcel', 'message': 'Balík nie je otvorený balík tejto výdajky'});
+        }
+        p['status'] = 'closed';
+        result = {'parcel_id': b['parcel_id'], 'status': 'closed'};
       case 'putaway':
         final s = stock.firstWhere((x) => x['stock_id'] == b['stock_id']);
         final left = num.parse('${s['qty']}') - num.parse('${b['qty']}');
@@ -585,6 +652,7 @@ class FakeServer {
         result = {'ok': true};
     }
     _steps[step] = result;
+    acceptedSteps.add(step);
     if (loseNextAnswer) {
       loseNextAnswer = false;
       throw http.ClientException('connection reset');

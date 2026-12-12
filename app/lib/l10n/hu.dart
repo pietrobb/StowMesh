@@ -65,6 +65,7 @@ const Map<String, String> hu = {
   'pick.left': 'Még {n} hely',
   'pick.count_task': 'Ezt a helyet is számold meg (leltárfeladat)',
   'pick.picked': 'Kiszedve {qty} {uom}',
+  'pick.list_not_loaded': 'A lista nem töltődött be — folytasd, a szerver ellenőrzi a lépést',
   'put.title': 'Betárolás / áthelyezés',
   'put.scan_source': 'Olvass be egy cikket a rámpáról, vagy a forráshelyet',
   'put.scan_item': 'Olvasd be a cikket itt: {place}',

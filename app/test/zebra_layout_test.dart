@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
@@ -10,27 +9,19 @@ import 'package:stowmesh_scanner/widgets/scan_bar.dart';
 
 import 'fake_server.dart';
 import 'pick_test.dart' show openOrder, scan;
+import 'zebra_screen.dart';
 
 /// Zebra MC3300x: 480 × 800 px at density 1.5 = 320 × 533 dp, minus the status bar (24 dp) and, to be safe, an
 /// on-screen navigation bar (48 dp). What the picker needs in each step must be on the screen whole — not cut off,
 /// not scrolled away. ZEBRA_SHOTS=1 also saves pictures of the steps (build/zebra_shots, Ahem font = boxes).
 
-const _status = 24.0, _nav = 48.0;
-final _screen = Rect.fromLTRB(0, _status, 320, 533 - _nav);
+final _screen = Rect.fromLTRB(0, zebraStatus, 320, 533 - zebraNav);
 
 /// Font sizes a picker may set on the device (Android: Default, Large, Largest). The photo from the pilot of 11.12. shows
 /// texts about 1.15× larger than at the default size.
 const _fontScales = [1.0, 1.15, 1.3];
 
-void _zebra(WidgetTester tester, [double fontScale = 1.0]) {
-  tester.platformDispatcher.textScaleFactorTestValue = fontScale;
-  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-  tester.view.physicalSize = const Size(480, 800);
-  tester.view.devicePixelRatio = 1.5;
-  tester.view.padding = const FakeViewPadding(top: _status * 1.5, bottom: _nav * 1.5);
-  tester.view.viewPadding = const FakeViewPadding(top: _status * 1.5, bottom: _nav * 1.5);
-  addTearDown(tester.view.reset);
-}
+void _zebra(WidgetTester tester, [double fontScale = 1.0]) => useZebraScreen(tester, fontScale: fontScale);
 
 /// The widget is whole on the screen and not cut off by the list it is in.
 void _whole(WidgetTester tester, Finder f, String what) {
@@ -44,31 +35,6 @@ void _whole(WidgetTester tester, Finder f, String what) {
     final box = tester.getRect(list.first);
     expect(inside(box), isTrue, reason: '$what $r is cut off by its list $box');
   }
-}
-
-/// Real fonts (Roboto from the Flutter SDK, RobotoMono of the app): with the test font every letter is a square,
-/// far wider than on the device, so cut-off texts could not be judged.
-Future<void> _fonts() async {
-  var dir = File(Platform.resolvedExecutable).parent;
-  while (!Directory('${dir.path}/material_fonts').existsSync() && dir.parent.path != dir.path) {
-    dir = dir.parent;
-  }
-  final sdk = '${dir.path}/material_fonts';
-  Future<void> load(String family, List<String> files) async {
-    final l = FontLoader(family);
-    for (final f in files) {
-      if (File(f).existsSync()) l.addFont(File(f).readAsBytes().then(ByteData.sublistView));
-    }
-    await l.load();
-  }
-
-  final roboto = [
-    for (final w in ['regular', 'medium', 'bold', 'black']) '$sdk/roboto-$w.ttf',
-  ];
-  await load('Roboto', roboto);
-  await load('FlutterTest', roboto); // texts without a font family: on Android they are Roboto too
-  await load('RobotoMono', ['assets/fonts/RobotoMono-Medium.ttf', 'assets/fonts/RobotoMono-Bold.ttf']);
-  await load('MaterialIcons', ['$sdk/MaterialIcons-Regular.otf']);
 }
 
 /// No text inside is cut off with "…" or lines over its limit.
@@ -113,7 +79,7 @@ Future<void> _shot(WidgetTester tester, String name) async {
 }
 
 void main() {
-  setUpAll(_fonts);
+  setUpAll(loadRealFonts);
 
   for (final scale in _fontScales) {
     testWidgets('pick on a Zebra (font ×$scale): every step shows what to scan, the task and the main button', (

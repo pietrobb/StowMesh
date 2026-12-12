@@ -65,6 +65,7 @@ const Map<String, String> ro = {
   'pick.left': 'Mai sunt locații: {n}',
   'pick.count_task': 'Numără și această locație (sarcină de inventar)',
   'pick.picked': 'Cules {qty} {uom}',
+  'pick.list_not_loaded': 'Lista nu s-a încărcat — continuă, serverul verifică pasul',
   'put.title': 'Depozitare / mutare',
   'put.scan_source': 'Scanează un articol de pe rampă sau locația de unde muți',
   'put.scan_item': 'Scanează articolul de pe {place}',

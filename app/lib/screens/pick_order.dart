@@ -61,7 +61,8 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     super.dispose();
   }
 
-  Future<void> _load() async {
+  /// Loads the rows; false when it failed ([quiet]: without the red error — the caller says what happened).
+  Future<bool> _load({bool quiet = false}) async {
     busy = true; // no setState: also called from didChangeDependencies
     try {
       final r = await withSession(
@@ -70,13 +71,15 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
                 'order_id': widget.orderId,
                 if (widget.runId != null) 'run_id': widget.runId,
               }));
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         _rows = [for (final x in r['rows'] as List) PickRow.fromJson(x as Map<String, dynamic>)];
         _resetPlace();
       });
+      return true;
     } catch (e) {
-      fail(e);
+      if (!quiet) fail(e);
+      return false;
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -341,9 +344,53 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
       if (r['count_task'] != null) text = '$text. ${t('pick.count_task')}';
     }
     if (!mounted || pending != null) return; // the answer to the question got lost: "Retry" stays on screen
+    if (row != null) setState(() => _applyLocally(step, row));
     ok(text);
-    await guard(_load);
-    if (mounted && text != null && error == null) setState(() => info = text);
+    var loaded = false;
+    await guard(() async => loaded = await _load(quiet: true));
+    if (!mounted) return;
+    if (!loaded) {
+      // the step is written, only the list did not come: say so, never offer the same pick again (review v16 A1)
+      warn(text == null ? t('pick.list_not_loaded') : '$text. ${t('pick.list_not_loaded')}');
+    } else if (text != null && error == null) {
+      setState(() => info = text);
+    }
+  }
+
+  /// The step is written: the list changes here at once (the picked row shrinks or goes, "later" goes last,
+  /// "not found" goes), so a lost reload cannot show the same step as still to do — a second Enter after a lost
+  /// reload wrote a second piece (review v16 A1).
+  void _applyLocally(WorkStep step, PickRow row) {
+    final i = _rows!.indexOf(row);
+    if (i < 0) return;
+    if (step.command == 'pick_later') {
+      _rows!
+        ..removeAt(i)
+        ..add(row);
+      _resetPlace();
+      return;
+    }
+    if (step.command != 'pick' && step.command != 'pick_short') return;
+    final left = step.command == 'pick_short' ? 0 : (num.tryParse(row.qty) ?? 0) - (num.tryParse('${step.args['qty']}') ?? 0);
+    if (left > 0.0005) {
+      _rows![i] = PickRow(
+        taskId: row.taskId,
+        orderId: row.orderId,
+        docNo: row.docNo,
+        sku: row.sku,
+        itemName: row.itemName,
+        uom: row.uom,
+        placeCode: row.placeCode,
+        locationCode: row.locationCode,
+        qty: formatQty(left.toStringAsFixed(3)),
+        later: row.later,
+        itemId: row.itemId,
+        locationId: row.locationId,
+      );
+    } else {
+      _rows!.removeAt(i);
+    }
+    _resetPlace();
   }
 
   /// Server asks after the pick whether the place is empty / how much is left (wrong answer = signal).

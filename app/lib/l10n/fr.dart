@@ -65,6 +65,7 @@ const Map<String, String> fr = {
   'pick.left': 'Encore {n} emplacements',
   'pick.count_task': 'Merci de compter aussi cet emplacement (tâche d’inventaire)',
   'pick.picked': '{qty} {uom} prélevés',
+  'pick.list_not_loaded': 'La liste ne s\'est pas chargée — continuez, le serveur vérifie l\'étape',
   'put.title': 'Rangement / transfert',
   'put.scan_source': 'Scanner un article du quai ou l’emplacement de départ',
   'put.scan_item': 'Scanner l’article sur {place}',

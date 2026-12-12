@@ -65,6 +65,7 @@ const Map<String, String> nl = {
   'pick.left': 'Nog {n} locaties',
   'pick.count_task': 'Tel ook deze locatie (teltaak)',
   'pick.picked': '{qty} {uom} gepickt',
+  'pick.list_not_loaded': 'De lijst is niet geladen — ga door, de server controleert de stap',
   'put.title': 'Wegzetten / verplaatsen',
   'put.scan_source': 'Scan een artikel van het dock, of de locatie waarvandaan',
   'put.scan_item': 'Scan het artikel op {place}',
