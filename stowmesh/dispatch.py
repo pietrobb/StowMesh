@@ -68,13 +68,18 @@ def _units(c, parcel_id):
 
 
 def close_parcel(c, ctx, *, parcel_id):
-    """Plný balík sa uzavrie (hmotnosť sa počíta z obsahu, B8); prázdny sa neuzatvára, zruší sa."""
+    """Plný balík sa uzavrie (hmotnosť sa počíta z obsahu, B8); prázdny sa neuzatvára, zruší sa.
+
+    Prázdny balík zruší rovno uzavretie: keď sa celý doklad skončí ako „nenašiel som“, skladník na čítačke
+    ťuká „Uzavrieť balík“ a rušiť balíky smie iba baliar — bola to slepá ulička (video z pilotu 11. 12. 2026).
+    """
     _parcel_orders(c, parcel_id, PARCEL_WORK, "balík sa už nemení")
     p = lock(c, "parcel", parcel_id, "Balík")
     if p.status != "open":
         raise DomainError("bad_state", f"Balík {p.sscc} je {p.status}")
     if _units(c, p.id) == 0:
-        raise DomainError("empty_parcel", f"Balík {p.sscc} je prázdny — zruš ho")
+        _cancel_parcel_row(c, ctx, p, "prázdny pri uzavretí")
+        return {"parcel_id": p.id, "status": "cancelled", "units": "0", "weight_kg": "0"}
     set_status(c, ctx, "parcel", p.id, "open", "closed", extra={"closed_at": DBNOW})
     s = c.one(f"SELECT units, weight_kg FROM {S}.parcel_summary WHERE parcel_id = %(p)s", {"p": p.id})
     return {"parcel_id": p.id, "status": "closed", "units": s.units, "weight_kg": s.weight_kg}

@@ -78,9 +78,12 @@ def test_parcels_pack_ship(world):
 
     ax, ay = _allocs(w, oid)
     w.do("pick", task_id=w.task(ax.id), qty=3, parcel_id=p1)
-    with pytest.raises(DomainError) as e:
-        w.do("close_parcel", parcel_id=p3)
-    assert e.value.code == "empty_parcel"
+    # prázdny balík uzavretie zruší (skladník rušiť nesmie — inak slepá ulička, keď nič nenašiel)
+    p4 = w.do("open_parcel", order_id=oid, sscc=_sscc(4))["parcel_id"]
+    assert w.do("close_parcel", parcel_id=p4)["status"] == "cancelled"
+    with w.db.connect() as c:
+        r = c.one(f"SELECT status, cancel_reason FROM {S}.parcel WHERE id = %(p)s", {"p": p4})
+    assert (r.status, r.cancel_reason) == ("cancelled", "prázdny pri uzavretí")
     assert w.do("close_parcel", parcel_id=p1)["units"] == "3"
     with pytest.raises(DomainError) as e:                                # do uzavretého sa nevychystáva
         w.do("pick", task_id=w.task(ax.id), qty=2, parcel_id=p1)
@@ -117,7 +120,7 @@ def test_parcels_pack_ship(world):
         assert c.scalar(f"SELECT COALESCE(SUM(qty), 0) FROM {S}.stock WHERE parcel_id IN (%(a)s, %(b)s)",
                         {"a": p1, "b": p2}) == 0
         assert c.column(f"SELECT status FROM {S}.parcel WHERE outbound_order_id = %(o)s ORDER BY id", {"o": oid}) \
-            == ["shipped", "shipped", "cancelled"]
+            == ["shipped", "shipped", "cancelled", "cancelled"]
         assert c.scalar(f"SELECT tracking_no FROM {S}.parcel WHERE id = %(p)s", {"p": p1}) == "DPD123"
         assert c.scalar(f"SELECT SUM(qty) FROM {S}.stock_movement WHERE kind = 'ship' AND from_parcel_id IN "
                         "(%(a)s, %(b)s)", {"a": p1, "b": p2}) == 7

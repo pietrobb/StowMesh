@@ -357,7 +357,7 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     }
     if (step.command == 'close_parcel') {
       // a lost answer sent again by Retry ends here too: the closed parcel never stays the current one (simulator)
-      _parcels++;
+      if (r['status'] != 'cancelled') _parcels++; // an empty parcel the server cancels instead of closing
       if (_current == null) {
         Navigator.pop(context);
         return;

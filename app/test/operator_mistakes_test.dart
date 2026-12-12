@@ -90,6 +90,28 @@ void main() {
     expect(find.text('Doklad VY-001 je vychystaný'), findsWidgets);
   });
 
+  // A pilot video: nothing found, the done screen offered only "Close parcel", the server refused the
+  // empty parcel ("cancel it") and a picker may not cancel parcels — he tapped four times and gave up.
+  testWidgets('the whole document not found: "Close parcel" on the empty parcel goes back to the list',
+      (tester) async {
+    final (server, hub) = await open(tester, strict()..askAfterPick = null);
+    await scan(tester, hub, '000000000000000123');
+    await scan(tester, hub, 'A-01-02');
+    await tester.tap(find.byKey(const Key('pick.short')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ask.yes')));
+    await tester.pumpAndSettle();
+    expect(server.sent('pick_short'), hasLength(1));
+    expect(find.text('Doklad VY-001 je vychystaný'), findsWidgets);
+
+    await tester.tap(find.byKey(const Key('pick.close_parcel')));
+    await tester.pumpAndSettle();
+    expect(server.sent('close_parcel').single['parcel_id'], 50);
+    expect(server.parcels['000000000000000123']!['status'], 'cancelled');
+    expect(find.byKey(const Key('work.error')), findsNothing);
+    expect(find.byKey(const Key('pick.close_parcel')), findsNothing); // back on the list
+  });
+
   testWidgets('keypad: digits typed by hand set the quantity, Enter confirms', (tester) async {
     final (server, hub) = await open(tester, strict()..askAfterPick = null);
     await scan(tester, hub, '000000000000000123');

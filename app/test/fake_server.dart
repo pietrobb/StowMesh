@@ -488,6 +488,7 @@ class FakeServer {
                              'data': {'targets': _sortTargets(b['item_id'] as int)}});
         }
         onCart.remove(row);
+        p['units'] = ((p['units'] as num?) ?? 0) + num.parse('${b['qty']}');
         result = {'run_id': b['run_id'], 'order_id': row['order_id'], 'slot_no': row['slot_no'], 'qty': b['qty']};
       case 'drop_cart':
         if (b['location_id'] != 107) {
@@ -563,6 +564,10 @@ class FakeServer {
         }
         picks++;
         pickedQty[task['task_id'] as int] = (pickedQty[task['task_id']] ?? 0) + q;
+        if (parcelId != null) {
+          final p = parcels.values.firstWhere((x) => x['parcel_id'] == parcelId);
+          p['units'] = ((p['units'] as num?) ?? 0) + q;
+        }
         if (itemPlaces != null && q < rest) {
           task['qty_to_pick'] = '${rest - q}';                   // a part: the rest stays to pick
         } else {
@@ -585,8 +590,10 @@ class FakeServer {
           refused++;
           return _json(409, {'error': 'bad_parcel', 'message': 'Balík nie je otvorený balík tejto výdajky'});
         }
-        p['status'] = 'closed';
-        result = {'parcel_id': b['parcel_id'], 'status': 'closed'};
+        // like the server: an empty parcel is cancelled, not closed (the whole document "not found")
+        final empty = ((p['units'] as num?) ?? 0) == 0;
+        p['status'] = empty ? 'cancelled' : 'closed';
+        result = {'parcel_id': b['parcel_id'], 'status': p['status']};
       case 'putaway':
         final s = stock.firstWhere((x) => x['stock_id'] == b['stock_id']);
         final left = num.parse('${s['qty']}') - num.parse('${b['qty']}');

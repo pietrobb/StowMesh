@@ -1450,12 +1450,7 @@ class DomainRun:
                     self.do(login, "unpick", parcel_id=pid, item_id=item, qty=qty, location_id=loc)
             return
         for pid in parcels:
-            try:
-                self.do(login, "close_parcel", parcel_id=pid)
-            except DomainError as e:
-                if e.code != "empty_parcel":
-                    raise
-                self.do(login, "cancel_parcel", parcel_id=pid, reason="Not needed")
+            self.do(login, "close_parcel", parcel_id=pid)  # an empty parcel is cancelled by closing it
         st = self.q("SELECT status FROM stowmesh.outbound_order WHERE id = %(o)s", {"o": o._id})[0].status
         if st != "picked":
             self.errors[f"pack:{st}"] += 1
