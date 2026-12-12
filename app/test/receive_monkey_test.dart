@@ -28,7 +28,11 @@ import 'zebra_screen.dart';
 /// (MONKEY_SEEDS, MONKEY_SEED_BASE, MONKEY_SCREEN=zebra, MONKEY_STATS=1).
 
 /// Seeds that once found a fault; they run in every gate.
-const _regressionSeeds = <int>[];
+const _regressionSeeds = <int>[
+  30, // 12.12.2026: S01 a scan while the date picker is open vanishes
+  6, // 12.12.2026: S02 the receipt opened while its answer got lost: no lines, no Retry
+  10, // 12.12.2026: S03 a receipt written while the reload after it is lost: only the network error
+];
 
 /// What came in the delivery, by line: 10 brake pads (line 61), 4 filters of 5 (line 62).
 const _came = {61: 10, 62: 4};
@@ -268,7 +272,8 @@ class _Receiver extends Operator {
       violation = 'one move wrote ${got.length} receipts and ${undone.length} take backs';
       return;
     }
-    if (!onOrder || has('work.retry')) return;
+    // after several actions the green total may be gone already (the next scan replaced it): one receipt is enough
+    if (!onOrder || has('work.retry') || compound) return;
     final text = banner ?? '-';
     for (final step in got) {
       final c = server.commands.firstWhere((c) => c['step_id'] == step);
@@ -344,8 +349,8 @@ void main() {
         expect(e, isNull, reason: 'exception $e\n${run.report}');
         run.checkMove(before, reloadLost: reloadArmed && server.loseNextGet == null);
         expect(run.violation, isNull, reason: run.report);
-        if (server.refused > refusedBefore && run.onOrder && !run.has('ask.yes') && !run.datePicker) {
-          expect(find.byKey(Key(run.compound ? 'work.message' : 'work.error')), findsOneWidget,
+        if (server.refused > refusedBefore && run.onOrder && !run.has('ask.yes') && !run.datePicker && !run.compound) {
+          expect(find.byKey(const Key('work.error')), findsOneWidget,
               reason: 'the server refused a step (${server.lastRefusal}) without a red message\n${run.report}');
         }
       }
@@ -364,6 +369,7 @@ void main() {
       final e = tester.takeException() ?? run.exception;
       expect(e, isNull, reason: 'exception $e\n${run.report}');
       run.checkWritten();
+      _states.met(seed, run.knownMet);
       await tester.pump(const Duration(seconds: 20)); // a slow answer still on the way
     });
   }

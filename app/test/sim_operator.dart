@@ -45,6 +45,14 @@ class StateTable {
   final moves = <String, int>{};
   var total = 0;
   var runs = 0;
+  final known = <String, List<int>>{}; // known finding -> seeds of the runs that met it
+
+  /// The run [seed] met these known findings.
+  void met(int seed, Set<String> findings) {
+    for (final f in findings) {
+      (known[f] ??= []).add(seed);
+    }
+  }
 
   /// One move made in [state] ("qty+retry" counts in "qty" and in "retry").
   void add(String state) {
@@ -67,6 +75,8 @@ class StateTable {
         '${'state'.padRight(w)}  moves    share',
         for (final n in names)
           '${n.padRight(w)}  ${'${moves[n] ?? 0}'.padLeft(5)}  ${share(n).padLeft(7)}${required.contains(n) ? '' : '  (not required)'}',
+        for (final MapEntry(:key, :value) in (known.entries.toList()..sort((a, b) => a.key.compareTo(b.key))))
+          'known finding $key met in ${value.length} runs (first seed ${value.first})',
       ].join('\n'));
     }
     if (runs < 100) return; // a few runs say little about the shares
@@ -94,6 +104,9 @@ class Operator {
 
   /// The last move was several actions (a refusal may be followed by another message).
   bool compound = false;
+
+  /// Known findings this run met (logged as "known finding Sxx").
+  Set<String> get knownMet => {for (final l in log) ...RegExp(r'known finding (S\d+)').allMatches(l).map((m) => m[1]!)};
 
   String get report => 'seed $seed\n  ${log.join('\n  ')}';
 

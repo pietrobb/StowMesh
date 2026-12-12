@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stowmesh_scanner/main.dart';
 import 'package:stowmesh_scanner/scan.dart';
+import 'package:stowmesh_scanner/screens/count.dart';
 import 'package:stowmesh_scanner/screens/receive.dart';
 import 'package:stowmesh_scanner/ui_log.dart';
 
@@ -106,4 +107,61 @@ void main() {
       );
     });
   }, skip: 'nález S03 — oprava v main');
+
+  // S04 (count simulator): the counter says "finish anyway?" yes, the place is finished on the server but the answer
+  // is lost (Retry). They press Back; the list does not load (a 500 page) and still shows the old round. They open the
+  // place again from it and count it all: every entry is refused with "Lokácia 101 nemá v inventúre 9 otvorené kolo".
+  // Nothing says the place was finished meanwhile and has a new round; they count on, refused again and again.
+  group('S04', () {
+    testWidgets('S04 entries into a round finished meanwhile lead back to the list instead of a refusal each', (
+      tester,
+    ) async {
+      final hub = ScanHub();
+      final server = FakeServer()
+        ..userCommands = ['count_scan', 'finish_location']
+        ..countRows = [
+          {
+            'count_location_id': 301,
+            'count_id': 9,
+            'location_id': 101,
+            'location_code': 'A-01-02',
+            'scope': 'full',
+            'status': 'pending',
+            'sku': null,
+          },
+        ];
+      final session = newSession(server);
+      await session.start();
+      await session.connect('http://10.0.0.5:8080', deviceToken);
+      await session.login('jano', '1234');
+      await tester.pumpWidget(StowmeshApp(session: session, scanner: hub));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('menu.count')));
+      await tester.pumpAndSettle();
+      hub.startKeyboard();
+      addTearDown(hub.dispose);
+
+      await scan(tester, hub, 'A-01-02');
+      await tester.tap(find.byKey(const Key('count.finish'))); // nothing entered: "finish anyway?"
+      await tester.pumpAndSettle();
+      server.loseNextAnswer = true; // the place is finished, the answer is lost
+      await tester.tap(find.byKey(const Key('ask.yes')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('work.retry')), findsOneWidget);
+      server.failNext = (500, '<html><body>Internal Server Error</body></html>'); // the list does not load
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      await scan(tester, hub, 'A-01-02'); // the old round, from the list that did not reload
+      await scan(tester, hub, '8580000000001');
+      await typeOnKeypad(tester, '7');
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(server.lastRefusal, contains('nemá v inventúre 9 otvorené kolo'));
+      expect(
+        find.byType(CountPlaceScreen),
+        findsNothing,
+        reason: 'still counting the finished round, the screen says "${message(tester)}"',
+      );
+    });
+  }, skip: 'nález S04 — oprava v main');
 }

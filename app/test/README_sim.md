@@ -44,3 +44,4 @@ both.
 | S01 | receive simulator | A scan while the "best before" date picker is open vanishes: no buzz, no word, nothing in the record. |
 | S02 | receive simulator | A receipt opened while the answer with its lines is lost shows no lines and no Retry; every scanned item is "not on this receipt". Only Back and opening it again help. |
 | S03 | receive simulator | A receipt (or a take back) written while the reload after it is lost shows only the red network error, as if nothing was received; the next try receives it twice. |
+| S04 | count simulator | A place finished while the answer is lost, left with Back, opened again from a list that did not reload: every entry is refused with "Lokácia 101 nemá v inventúre 9 otvorené kolo" and nothing says the place has a new round. |

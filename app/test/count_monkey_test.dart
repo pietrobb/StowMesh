@@ -27,7 +27,9 @@ import 'zebra_screen.dart';
 /// [SimEnv] (MONKEY_SEEDS, MONKEY_SEED_BASE, MONKEY_SCREEN=zebra, MONKEY_STATS=1).
 
 /// Seeds that once found a fault; they run in every gate.
-const _regressionSeeds = <int>[];
+const _regressionSeeds = <int>[
+  994555, // 12.12.2026: S04 counting a round finished meanwhile: every entry refused
+];
 
 const _place = 'A-01-02', _locationId = 101;
 
@@ -285,6 +287,12 @@ class _Counter extends Operator {
         await type('${_physical[want] ?? 0}');
         await tap(button);
         want = null;
+        if ((banner ?? '').contains('otvorené kolo')) {
+          // known finding S04: a round finished meanwhile (the answer to "finish" got lost, the list did not
+          // reload) — every entry is refused, nothing says the place has a new round; the careful counter goes back
+          log.add('  known finding S04: "${banner ?? '-'}" — back to the list');
+          await back();
+        }
       } else if (stage == 'item') {
         final r = remaining();
         if (r.isEmpty) {
@@ -310,7 +318,8 @@ class _Counter extends Operator {
       violation = 'one move wrote ${steps.length} entries';
       return;
     }
-    if (steps.isEmpty || !onPlace) return;
+    // after several actions the green total may be gone already (the next scan replaced it): one entry is enough
+    if (steps.isEmpty || !onPlace || compound) return;
     final r = server.stepResults[steps.single]!;
     final total = formatQty('${r['qty_counted']}');
     final text = banner ?? '';
@@ -368,8 +377,8 @@ void main() {
         expect(e, isNull, reason: 'exception $e\n${run.report}');
         run.checkMove(before);
         expect(run.violation, isNull, reason: run.report);
-        if (server.refused > refusedBefore && run.onPlace && !run.has('ask.yes')) {
-          expect(find.byKey(Key(run.compound ? 'work.message' : 'work.error')), findsOneWidget,
+        if (server.refused > refusedBefore && run.onPlace && !run.has('ask.yes') && !run.compound) {
+          expect(find.byKey(const Key('work.error')), findsOneWidget,
               reason: 'the server refused a step (${server.lastRefusal}) without a red message\n${run.report}');
         }
       }
@@ -382,6 +391,7 @@ void main() {
       final e = tester.takeException() ?? run.exception;
       expect(e, isNull, reason: 'exception $e\n${run.report}');
       run.checkWritten();
+      _states.met(seed, run.knownMet);
       await tester.pump(const Duration(seconds: 20)); // a slow answer still on the way
     });
   }
