@@ -36,6 +36,7 @@ const _regressionSeeds = <int>[
   7113, 7117, 7134, 7291, 7383, // 12.12.2026: the document opened while the answer got lost — an empty screen, no Retry
   9824, // 12.12.2026: Retry of a lost "close parcel" left the closed parcel as the current one
   63432, // 12.12.2026 (Zebra): a "later" written after the app gave up (16 s) was blamed on the next Enter
+  896103, // 12.12.2026: "+" right after a refused pick hid the red refusal
 ];
 
 const _barcode = {'BRZ-100': '8580000000001', 'FIL-200': '8580000000099'};

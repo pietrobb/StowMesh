@@ -452,11 +452,12 @@ class _PickOrderScreenState extends State<PickOrderScreen> with ScanListener, Wo
     await _send(WorkStep('close_parcel', {'parcel_id': id})); // the closing goes on in [_after], also after Retry
   }
 
+  /// A refusal shown in red stays: "+" pressed right after a step must not hide why the step did not go
+  /// (simulator, seed 896103); the next parcel scanned clears it.
   void _newParcel() => setState(() {
         _parcelId = null;
         _sscc = null;
         _stage = _current == null ? PickStage.done : PickStage.parcel;
-        error = null;
       });
 
   String _prompt() {
