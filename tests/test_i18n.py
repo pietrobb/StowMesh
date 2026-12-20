@@ -1,6 +1,6 @@
 """Messages of the server: English in the code, a translation per language (stowmesh/i18n.py, stowmesh/locale).
 
-Static checks over the source: every message template has a Slovak translation with the same {fields}, no catalog
+Static checks over the source: every message template has a German and a Slovak translation with the same {fields}, no catalog
 entry is left over, templates are English, every error code the server raises has a text in the app. Then the API:
 the message is written in the user's language, else in the Accept-Language one, else in the server's default."""
 import ast
@@ -17,7 +17,7 @@ from stowmesh.api import create_app
 from stowmesh.api.auth import issue_token, register_device, set_pin
 from stowmesh.i18n import Msg, accept_language, catalog, from_json, human_numbers, languages, localize, pick_language, \
     to_json, tr
-from stowmesh.locale import sk
+from stowmesh.locale import de, sk
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "stowmesh"
@@ -96,13 +96,15 @@ def _string_constants():
 
 
 def test_catalog_keeps_the_fields_of_english():
-    bad = [(en, tr_) for en, tr_ in sk.MESSAGES.items() if _fields(en) != _fields(tr_) or not tr_.strip()]
-    assert not bad
+    for catalog in (sk, de):
+        bad = [(en, tr_) for en, tr_ in catalog.MESSAGES.items() if _fields(en) != _fields(tr_) or not tr_.strip()]
+        assert not bad
 
 
-def test_every_template_has_a_slovak_translation():
-    missing = sorted({f"{where}: {t}" for where, _, t, f in _templates() if f is not None and t not in sk.MESSAGES})
-    assert not missing, "\n".join(missing)
+def test_every_template_has_a_translation():
+    for catalog in (sk, de):
+        missing = sorted({f"{where}: {t}" for where, _, t, f in _templates() if f is not None and t not in catalog.MESSAGES})
+        assert not missing, "\n".join(missing)
 
 
 def test_templates_are_english():
@@ -110,10 +112,11 @@ def test_templates_are_english():
     assert not slovak, "\n".join(slovak)
 
 
-def test_web_pages_are_english_with_a_slovak_translation():
+def test_web_pages_are_english_with_translations():
     texts = _page_texts()
-    missing = sorted(f"{where}: {t}" for t, where in texts.items() if t not in sk.MESSAGES)
-    assert not missing, "\n".join(missing)
+    for catalog in (sk, de):
+        missing = sorted(f"{where}: {t}" for t, where in texts.items() if t not in catalog.MESSAGES)
+        assert not missing, "\n".join(missing)
     diacritics = re.compile("[áäčďéíĺľňóôŕšťúýžÁÄČĎÉÍĹĽŇÓÔŔŠŤÚÝŽ]")
     slovak = [f"{p.name}:{i}" for p in (SRC / "web/templates").glob("*.html")
               for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if diacritics.search(line)]
@@ -122,7 +125,8 @@ def test_web_pages_are_english_with_a_slovak_translation():
 
 def test_no_unused_catalog_entries():
     used = _string_constants()
-    assert not sorted(en for en in sk.MESSAGES if en not in used)
+    for catalog in (sk, de):
+        assert not sorted(en for en in catalog.MESSAGES if en not in used)
 
 
 def test_every_error_code_has_a_text_in_the_app():
@@ -140,7 +144,7 @@ def test_rendering():
     assert tr(Msg("No such template {x}", x=1), "sk") == "No such template 1"     # untranslated = English
     assert tr(Msg("Braces {} stay without fields"), "sk") == "Braces {} stay without fields"
     assert human_numbers("A.01.002 on 16.12.2026: 1.000 and 2.500", "en") == "A.01.002 on 16.12.2026: 1 and 2.5"
-    assert catalog("xx") == {} and languages()[:2] == ["en", "sk"]
+    assert catalog("xx") == {} and languages() == ["en", "de", "sk"]
     res = localize({"status": "pending_replan", "message": str(nested), "message_i18n": to_json(nested)}, "sk")
     assert res == {"status": "pending_replan", "message": "Lokácia 7 neexistuje", "lang": "sk"}
     assert localize({"status": "done"}, "sk") == {"status": "done"}
@@ -148,7 +152,8 @@ def test_rendering():
 
 def test_language_choice():
     assert accept_language("de-DE,de;q=0.9,sk;q=0.95,*;q=0.1,fr;q=0") == ["de-DE", "sk", "de"]
-    assert pick_language("de-DE", "SK_sk", "en") == "sk"
+    assert pick_language("de-DE", "SK_sk", "en") == "de"
+    assert pick_language("fr-FR", "SK_sk", "en") == "sk"
     assert pick_language(None, "") is None
 
 
@@ -179,14 +184,14 @@ def test_api_writes_messages_in_the_callers_language(i18n_api, world):
 
     assert client.get("/v1/nothing").json() == {"error": "not_found", "message": "Unknown path", "lang": "en"}
     assert client.get("/v1/nothing", headers={"Accept-Language": "sk-SK,en;q=0.5"}).json()["message"] == "Neznáma cesta"
-    assert client.get("/v1/nothing", headers={"Accept-Language": "de"}).json()["lang"] == "en"   # no German catalog
+    assert client.get("/v1/nothing", headers={"Accept-Language": "de"}).json()["message"] == "Unbekannter Pfad"
     set_lang(None)
     en, sk_ = lost(), lost({"Accept-Language": "sk"})
     assert (en["lang"], sk_["lang"]) == ("en", "sk") and "does not exist" in en["message"]
     assert "neexistuje" in sk_["message"]
     set_lang("sk")                                       # the user's language wins (the old app sends no header)
     assert lost({"Accept-Language": "en"}) == sk_
-    set_lang("hu")                                       # no Hungarian catalog: the header, then the server default
+    set_lang("fr")                                       # no French catalog: the header, then the server default
     assert lost({"Accept-Language": "sk"})["lang"] == "sk" and lost()["lang"] == "en"
     set_lang(None)
     sk_app = TestClient(create_app(world.db, lang="sk"))
