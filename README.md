@@ -36,9 +36,8 @@ SQL. No ERP adapter is published yet.
 
 Code, comments and server messages are in English. A server message is an English template with a stable error code;
 it is translated to the caller's language (`Accept-Language`, or the language of the logged-in person) from a catalog
-in `stowmesh/locale/` (`stowmesh/i18n.py`), and untranslated text falls back to English. The scanner app has its own
-translations (`app/lib/l10n/`, 14 languages, English is the reference). The office web pages under `/web/` are still
-Slovak only.
+in `stowmesh/locale/` (Slovak and Romanian; `stowmesh/i18n.py`), and untranslated text falls back to English. The scanner app has its own
+translations (`app/lib/l10n/`, 14 languages, English is the reference). The office web pages under `/web/` use the same catalogs.
 
 ## Documentation
 
