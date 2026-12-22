@@ -115,7 +115,7 @@ Environment:
 |---|---|
 | `STOWMESH_DB_DIALECT` | `postgresql`, `mssql` or `mariadb` |
 | `STOWMESH_DB_HOST`, `STOWMESH_DB_PORT`, `STOWMESH_DB_USER`, `STOWMESH_DB_PASSWORD`, `STOWMESH_DB_NAME` | connection |
-| `STOWMESH_LANG` | language of server messages and of the office web (`/web/`) when neither the user nor `Accept-Language` gives one (`en`); English or a catalog in `stowmesh/locale/` (`sk`). Scanner apps before 0.2.0+37 send no `Accept-Language` and show a Slovak server message word for word, so a server whose devices still run such an app must keep `STOWMESH_LANG=sk` until they update |
+| `STOWMESH_LANG` | language of server messages and of the office web (`/web/`) when neither the user nor `Accept-Language` gives one (`en`); English or a catalog in `stowmesh/locale/` (`hu`, `sk`). Scanner apps before 0.2.0+37 send no `Accept-Language` and show a Slovak server message word for word, so a server whose devices still run such an app must keep `STOWMESH_LANG=sk` until they update |
 | `STOWMESH_POOL_SIZE` | connections in the pool (20) |
 | `STOWMESH_SESSION_HOURS` | lifetime of a login session (24); at least one minute (`0.0167`) |
 | `STOWMESH_IDLE_MINUTES` | a session ends after this many minutes without a request (30); `0` = only `STOWMESH_SESSION_HOURS` |
